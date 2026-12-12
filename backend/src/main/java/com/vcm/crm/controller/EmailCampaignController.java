@@ -3,6 +3,7 @@ package com.vcm.crm.controller;
 import com.vcm.crm.dto.EmailCampaignDto;
 import com.vcm.crm.entity.EmailCampaign;
 import com.vcm.crm.repository.EmailCampaignRepository;
+import com.vcm.crm.security.CurrentUser;
 import com.vcm.crm.service.EmailCampaignService;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -18,18 +19,25 @@ public class EmailCampaignController {
 
     private final EmailCampaignRepository repo;
     private final EmailCampaignService service;
+    private final CurrentUser currentUser;
 
-    public EmailCampaignController(EmailCampaignRepository repo, EmailCampaignService service) {
-        this.repo    = repo;
-        this.service = service;
+    public EmailCampaignController(EmailCampaignRepository repo,
+                                   EmailCampaignService service,
+                                   CurrentUser currentUser) {
+        this.repo        = repo;
+        this.service     = service;
+        this.currentUser = currentUser;
     }
 
     // -------------------------------------------------------
     //  GET /api/marketing/email/campaigns
     // -------------------------------------------------------
+    // Siempre filtrado por la organización del usuario autenticado. Antes el
+    // orgId venía por query param y, si se omitía, hacía findAll(): devolvía las
+    // campañas de todas las organizaciones a cualquier usuario con sesión.
     @GetMapping("/campaigns")
-    public List<EmailCampaignDto> listCampaigns(@RequestParam(required = false) Integer orgId) {
-        List<EmailCampaign> list = (orgId != null) ? repo.findByOrgId(orgId) : repo.findAll();
+    public List<EmailCampaignDto> listCampaigns() {
+        List<EmailCampaign> list = repo.findByOrgId(currentUser.orgId());
         return list.stream().map(this::toDto).collect(Collectors.toList());
     }
 
@@ -40,9 +48,10 @@ public class EmailCampaignController {
     //   manualEmails — JSON array de correos manuales (opcional)
     //                  Ej: '["foo@bar.com","baz@qux.com"]'
     // -------------------------------------------------------
+    // El orgId ya no se recibe del cliente: se deriva del usuario autenticado,
+    // para no poder crear campañas a nombre de otra organización.
     @PostMapping(value = "/campaigns", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> create(
-            @RequestParam("orgId")                              Integer   orgId,
             @RequestParam("name")                               String    name,
             @RequestParam("subject")                            String    subject,
             @RequestParam("bodyHtml")                           String    bodyHtml,
@@ -57,7 +66,7 @@ public class EmailCampaignController {
                     ? clientIdsJson : "[]";
 
             EmailCampaign campaign = service.createCampaignFromForm(
-                    orgId, name, subject, bodyHtml, scheduledAt,
+                    currentUser.orgId(), name, subject, bodyHtml, scheduledAt,
                     safeClientIds, manualEmailsJson, headerImage);
 
             return ResponseEntity.ok(toDto(campaign));

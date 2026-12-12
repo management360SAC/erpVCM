@@ -5,6 +5,7 @@ import com.vcm.crm.entity.Invoice;
 import com.vcm.crm.entity.Payment;
 import com.vcm.crm.repository.InvoiceRepository;
 import com.vcm.crm.repository.PaymentRepository;
+import com.vcm.crm.security.CurrentUser;
 import com.vcm.crm.service.BillingService;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -26,14 +27,17 @@ public class PaymentsController {
     private final BillingService billingService;
     private final PaymentRepository paymentRepo;
     private final InvoiceRepository invoiceRepo;
+    private final CurrentUser currentUser;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public PaymentsController(BillingService billingService,
                               PaymentRepository paymentRepo,
-                              InvoiceRepository invoiceRepo) {
+                              InvoiceRepository invoiceRepo,
+                              CurrentUser currentUser) {
         this.billingService = billingService;
         this.paymentRepo = paymentRepo;
         this.invoiceRepo = invoiceRepo;
+        this.currentUser = currentUser;
     }
 
     // -------------------------------------------------------
@@ -95,8 +99,10 @@ public class PaymentsController {
             bytes = file.getBytes(); original = file.getOriginalFilename(); ctype = file.getContentType();
         }
 
+        // createdBy salía fijo como 1L: todos los pagos quedaban atribuidos al
+        // usuario 1, sin importar quién los registraba.
         Payment p = billingService.registerPayment(invoiceId, amount, method, ref, notes,
-                bytes, original, ctype, 1L);
+                bytes, original, ctype, currentUser.userIdAsLong());
         return ResponseEntity.ok(p);
     }
 
@@ -124,7 +130,7 @@ public class PaymentsController {
 
         try {
             Payment corrected = billingService.correctPayment(id, newAmount, method, ref, notes,
-                    reason, bytes, original, ctype, 1L);
+                    reason, bytes, original, ctype, currentUser.userIdAsLong());
             return ResponseEntity.ok(corrected);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
@@ -146,17 +152,44 @@ public class PaymentsController {
         }
         FileSystemResource res = new FileSystemResource(f);
         HttpHeaders headers = new HttpHeaders();
-        headers.setContentDisposition(ContentDisposition.builder("inline")
+
+        // Se servía "inline" con el Content-Type que eligió quien subió el
+        // archivo: subir un HTML o SVG declarado como text/html ejecutaba script
+        // en el origen de la aplicación, y el JWT vive en el navegador.
+        // Ahora se fuerza descarga y sólo se respeta el tipo si es de confianza.
+        headers.setContentDisposition(ContentDisposition.builder("attachment")
                 .filename(p.getFileName() != null ? p.getFileName() : f.getName())
                 .build());
-        headers.setContentType(MediaType.parseMediaType(
-                p.getContentType() != null ? p.getContentType() : "application/octet-stream"));
+        headers.setContentType(safeContentType(p.getContentType()));
+        headers.add("X-Content-Type-Options", "nosniff");
         return new ResponseEntity<>(res, headers, HttpStatus.OK);
     }
 
     // -------------------------------------------------------
     //  Helpers
     // -------------------------------------------------------
+
+    /**
+     * Tipos que se pueden devolver tal cual, porque el navegador no ejecuta
+     * código con ellos. Cualquier otra cosa (HTML, SVG, XML...) se entrega como
+     * binario opaco.
+     */
+    private static final java.util.Set<String> TIPOS_SEGUROS =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "image/jpeg", "image/png", "image/gif", "image/webp",
+                    "image/heic", "image/heif", "application/pdf"));
+
+    private static MediaType safeContentType(String declared) {
+        if (declared != null && TIPOS_SEGUROS.contains(declared.trim().toLowerCase())) {
+            try {
+                return MediaType.parseMediaType(declared.trim());
+            } catch (org.springframework.http.InvalidMediaTypeException ignored) {
+                // cae al tipo genérico
+            }
+        }
+        return MediaType.APPLICATION_OCTET_STREAM;
+    }
+
     private static Long toLong(Object o) {
         if (o == null) return null;
         if (o instanceof Integer) return ((Integer) o).longValue();

@@ -11,10 +11,17 @@ import com.vcm.crm.repository.LeadRepository;
 import com.vcm.crm.repository.MetaIntegrationRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriComponentsBuilder;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
@@ -30,6 +37,10 @@ public class MetaIntegrationServiceImpl implements MetaIntegrationService {
     private final LeadRepository leadRepo;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
+
+    /** App secret de la app de Meta, usado para validar la firma del webhook. */
+    @Value("${app.meta.appSecret:}")
+    private String appSecret;
 
     @Override
     @Transactional(readOnly = true)
@@ -66,6 +77,41 @@ public class MetaIntegrationServiceImpl implements MetaIntegrationService {
     public boolean verifyWebhook(String mode, String challenge, String verifyToken) {
         if (!"subscribe".equals(mode)) return false;
         return repo.findByVerifyToken(verifyToken).isPresent();
+    }
+
+    /**
+     * Comprueba el header X-Hub-Signature-256 que Meta firma con el app secret.
+     *
+     * Sin esto el endpoint POST /api/webhooks/meta es público y sin autenticar:
+     * cualquiera en internet puede inyectar leads falsos en el CRM. Falla cerrado
+     * — si no hay app secret configurado, no se acepta ningún evento.
+     */
+    @Override
+    public boolean verifySignature(String rawBody, String signatureHeader) {
+        if (appSecret == null || appSecret.trim().isEmpty()) {
+            log.error("META_APP_SECRET no está configurado: se rechaza el evento de webhook.");
+            return false;
+        }
+        if (rawBody == null || signatureHeader == null || !signatureHeader.startsWith("sha256=")) {
+            return false;
+        }
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(appSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal(rawBody.getBytes(StandardCharsets.UTF_8));
+
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            String expected = "sha256=" + hex;
+
+            // Comparación en tiempo constante.
+            return MessageDigest.isEqual(
+                    expected.getBytes(StandardCharsets.UTF_8),
+                    signatureHeader.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            log.error("No se pudo calcular la firma del webhook de Meta", e);
+            return false;
+        }
     }
 
     @Override
@@ -106,9 +152,17 @@ public class MetaIntegrationServiceImpl implements MetaIntegrationService {
         }
 
         try {
-            String url = GRAPH_API_BASE + "/" + leadgenId
-                    + "?fields=id,field_data,created_time&access_token="
-                    + integration.getPageAccessToken();
+            // El leadgenId viene del cuerpo del webhook. Concatenarlo a pelo
+            // permitía inyectar parámetros de query en la URL de Graph API (y el
+            // access_token iba en la query string, donde queda en logs y proxies).
+            java.net.URI url = UriComponentsBuilder
+                    .fromHttpUrl(GRAPH_API_BASE)
+                    .pathSegment(leadgenId)
+                    .queryParam("fields", "id,field_data,created_time")
+                    .queryParam("access_token", integration.getPageAccessToken())
+                    .build()
+                    .encode()
+                    .toUri();
 
             String response = restTemplate.getForObject(url, String.class);
             JsonNode leadData = objectMapper.readTree(response);

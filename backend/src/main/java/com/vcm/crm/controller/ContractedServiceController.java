@@ -4,6 +4,7 @@ package com.vcm.crm.controller;
 import com.vcm.crm.dto.ContractedServiceDTO;
 import com.vcm.crm.dto.CreateContractedServiceRequest;
 import com.vcm.crm.entity.ContractedService.ServiceStatus;
+import com.vcm.crm.security.CurrentUser;
 import com.vcm.crm.service.ContractedServiceService;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,12 +17,9 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
 
-@CrossOrigin(
-    origins = {"http://localhost:5173","http://127.0.0.1:5173"},
-    allowedHeaders = {"Authorization","Content-Type","X-Org-Id","X-User-Id"},
-    exposedHeaders = {"Authorization"},
-    allowCredentials = "true"
-)
+// El CORS lo define el bean global de SecurityConfig. Esta anotación declaraba
+// orígenes distintos y allowCredentials=true, y al ser de nivel de método ganaba
+// sobre la configuración global, dejando este controller con reglas propias.
 @RestController
 @RequestMapping("/api/contracted-services")
 public class ContractedServiceController {
@@ -29,37 +27,40 @@ public class ContractedServiceController {
     @Autowired
     private ContractedServiceService service;
 
+    @Autowired
+    private CurrentUser currentUser;
+
     // ========= LISTAR =========
+    // El orgId sale del usuario autenticado. Antes llegaba por query param o por
+    // el header X-Org-Id, así que cualquier usuario con sesión podía listar los
+    // servicios contratados de otra organización cambiando ese valor.
     @GetMapping
     public Page<ContractedServiceDTO> list(
-            @RequestParam(required = false) Long orgId,
-            @RequestHeader(name = "X-Org-Id", required = false) Long orgHeaderId,
             @RequestParam(required = false) ServiceStatus status,
             @RequestParam(required = false, name = "q") String q,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        Long effectiveOrgId = (orgHeaderId != null) ? orgHeaderId : orgId;
-        if (effectiveOrgId == null) {
-            throw new IllegalArgumentException("orgId requerido (header X-Org-Id o query param orgId).");
-        }
-        return service.listContractedServices(effectiveOrgId, status, q, PageRequest.of(page, size));
+        return service.listContractedServices(
+                currentUser.orgIdAsLong(), status, q, PageRequest.of(page, size));
     }
 
     // ========= DETALLE =========
     @GetMapping("/{id}")
     public ContractedServiceDTO getById(@PathVariable Long id) {
-        return service.getById(id);
+        return service.getByIdForOrg(id, currentUser.orgIdAsLong());
     }
 
     // ========= CREAR =========
+    // orgId y userId salen del token, no de los headers X-Org-Id / X-User-Id:
+    // con esos headers se podía crear registros en otra organización y
+    // atribuírselos a cualquier usuario.
     @PostMapping
     public ResponseEntity<ContractedServiceDTO> create(
-            @RequestBody CreateContractedServiceRequest req,
-            @RequestHeader("X-Org-Id") Long orgId,
-            @RequestHeader("X-User-Id") Long userId
+            @RequestBody CreateContractedServiceRequest req
     ) {
-        return ResponseEntity.ok(service.createContractedService(req, orgId, userId));
+        return ResponseEntity.ok(service.createContractedService(
+                req, currentUser.orgIdAsLong(), currentUser.userIdAsLong()));
     }
 
     // ========= ACTUALIZAR =========
@@ -68,7 +69,8 @@ public class ContractedServiceController {
             @PathVariable Long id,
             @RequestBody CreateContractedServiceRequest req
     ) {
-        return ResponseEntity.ok(service.updateContractedService(id, req));
+        return ResponseEntity.ok(
+                service.updateContractedService(id, req, currentUser.orgIdAsLong()));
     }
 
     // ========= CAMBIAR ESTADO DE EJECUCIÓN =========
@@ -91,14 +93,14 @@ public class ContractedServiceController {
             endDate = LocalDate.parse(endDateStr); // formato ISO: 2025-11-30
         }
 
-        return service.updateStatus(id, status, endDate);
+        return service.updateStatus(id, status, endDate, currentUser.orgIdAsLong());
     }
 
     // ========= RECOMPUTE =========
     @PatchMapping("/{id}/recompute")
     public ResponseEntity<?> recompute(@PathVariable Long id) {
         try {
-            return ResponseEntity.ok(service.recomputeStates(id));
+            return ResponseEntity.ok(service.recomputeStates(id, currentUser.orgIdAsLong()));
         } catch (Exception ex) {
             HashMap<String,String> err = new HashMap<>();
             err.put("error", ex.getMessage());
@@ -110,7 +112,7 @@ public class ContractedServiceController {
     @PatchMapping("/{id}/complete")
     public ResponseEntity<?> complete(@PathVariable Long id) {
         try {
-            return ResponseEntity.ok(service.completeIfPossible(id));
+            return ResponseEntity.ok(service.completeIfPossible(id, currentUser.orgIdAsLong()));
         } catch (IllegalStateException ex) {
             HashMap<String,String> err = new HashMap<>();
             err.put("error", ex.getMessage());
@@ -121,7 +123,7 @@ public class ContractedServiceController {
     // ========= ELIMINAR =========
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
-        service.deleteContractedService(id);
+        service.deleteContractedService(id, currentUser.orgIdAsLong());
         return ResponseEntity.noContent().build();
     }
 }

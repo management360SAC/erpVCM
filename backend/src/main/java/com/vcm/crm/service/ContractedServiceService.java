@@ -48,13 +48,44 @@ public class ContractedServiceService {
         return page.map(this::toDTO);
     }
 
-    /** Detalle */
+    /**
+     * Detalle sin comprobar organización.
+     *
+     * Sólo para uso interno del propio service (p. ej. para devolver el registro
+     * que se acaba de crear o modificar, cuya organización ya se validó). Los
+     * controllers deben usar {@link #getByIdForOrg(Long, Long)}.
+     */
     public ContractedServiceDTO getById(Long id) {
         ContractedService service = contractedServiceRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
         ContractedServiceDTO dto = toDTO(service);
         dto.setItems(getItems(id));
         return dto;
+    }
+
+    /** Detalle, comprobando que el registro pertenezca a la organización indicada. */
+    public ContractedServiceDTO getByIdForOrg(Long id, Long orgId) {
+        ContractedService service = requireOwned(id, orgId);
+        ContractedServiceDTO dto = toDTO(service);
+        dto.setItems(getItems(service.getId()));
+        return dto;
+    }
+
+    /**
+     * Carga un servicio contratado verificando que sea de la organización dada.
+     *
+     * Antes todas las operaciones por id hacían {@code findById} a secas, así que
+     * bastaba iterar ids para leer o modificar registros de otra organización.
+     * Se devuelve el mismo mensaje que cuando no existe, para no revelar que el
+     * id existe en otra organización.
+     */
+    private ContractedService requireOwned(Long id, Long orgId) {
+        ContractedService service = contractedServiceRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
+        if (orgId == null || !orgId.equals(service.getOrgId())) {
+            throw new RuntimeException("Servicio contratado no encontrado");
+        }
+        return service;
     }
 
     /** Crear (al aprobar cotización) */
@@ -97,9 +128,9 @@ public class ContractedServiceService {
 
     /** Actualizar */
     @Transactional
-    public ContractedServiceDTO updateContractedService(Long id, CreateContractedServiceRequest request) {
-        ContractedService service = contractedServiceRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
+    public ContractedServiceDTO updateContractedService(
+            Long id, CreateContractedServiceRequest request, Long orgId) {
+        ContractedService service = requireOwned(id, orgId);
 
         service.setClientId(request.getClientId());
         service.setStatus(request.getStatus());
@@ -123,10 +154,8 @@ public class ContractedServiceService {
 
     /** Eliminar */
     @Transactional
-    public void deleteContractedService(Long id) {
-        if (!contractedServiceRepository.existsById(id)) {
-            throw new RuntimeException("Servicio contratado no encontrado");
-        }
+    public void deleteContractedService(Long id, Long orgId) {
+        requireOwned(id, orgId);
         itemRepository.deleteByContractedServiceId(id);
         contractedServiceRepository.deleteById(id);
     }
@@ -136,9 +165,9 @@ public class ContractedServiceService {
      * Esto también sincroniza start/end_date y active en la tabla client_service.
      */
     @Transactional
-    public ContractedServiceDTO updateStatus(Long id, ServiceStatus newStatus, LocalDate requestedEndDate) {
-        ContractedService cs = contractedServiceRepository.findById(id)
-            .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
+    public ContractedServiceDTO updateStatus(
+            Long id, ServiceStatus newStatus, LocalDate requestedEndDate, Long orgId) {
+        ContractedService cs = requireOwned(id, orgId);
 
         LocalDate today = LocalDate.now();
 
@@ -208,9 +237,8 @@ public class ContractedServiceService {
 
     /** Recalcular ejes / estados */
     @Transactional
-    public ContractedServiceDTO recomputeStates(Long id) {
-        ContractedService cs = contractedServiceRepository.findById(id)
-            .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
+    public ContractedServiceDTO recomputeStates(Long id, Long orgId) {
+        ContractedService cs = requireOwned(id, orgId);
 
         if (cs.getStatus() == ServiceStatus.PENDIENTE && cs.getStartDate() != null) {
             cs.setStatus(ServiceStatus.EN_EJECUCION);
@@ -222,9 +250,8 @@ public class ContractedServiceService {
 
     /** Completar si cumple condiciones (ejecución + cobro) */
     @Transactional
-    public ContractedServiceDTO completeIfPossible(Long id) {
-        ContractedService cs = contractedServiceRepository.findById(id)
-            .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
+    public ContractedServiceDTO completeIfPossible(Long id, Long orgId) {
+        ContractedService cs = requireOwned(id, orgId);
 
         if (cs.getEndDate() != null && cs.getCollectionStatus() == CollectionStatus.COBRADO) {
             cs.setStatus(ServiceStatus.COMPLETADO);

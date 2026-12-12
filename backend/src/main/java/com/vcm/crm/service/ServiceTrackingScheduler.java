@@ -37,7 +37,10 @@ public class ServiceTrackingScheduler {
         int completed = 0;
         for (ContractedService cs : due) {
             try {
-                contractedServiceService.updateStatus(cs.getId(), ServiceStatus.COMPLETADO, cs.getEndDate());
+                // Job programado: no hay usuario autenticado del que derivar la
+                // organización, así que se usa la del propio registro que se cierra.
+                contractedServiceService.updateStatus(
+                        cs.getId(), ServiceStatus.COMPLETADO, cs.getEndDate(), cs.getOrgId());
                 log.info("[Scheduler] Servicio {} marcado como COMPLETADO automáticamente", cs.getNumber());
                 completed++;
             } catch (Exception e) {

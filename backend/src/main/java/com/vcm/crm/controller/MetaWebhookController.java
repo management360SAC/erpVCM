@@ -34,9 +34,21 @@ public class MetaWebhookController {
 
     /**
      * Meta sends lead events as POST requests.
+     *
+     * El endpoint es público (Meta llama sin JWT), así que la única prueba de
+     * autenticidad es la firma HMAC del header X-Hub-Signature-256. Sin esa
+     * verificación, cualquiera podía inyectar leads falsos en el CRM.
      */
     @PostMapping
-    public ResponseEntity<String> receive(@RequestBody String body) {
+    public ResponseEntity<String> receive(
+            @RequestBody String body,
+            @RequestHeader(value = "X-Hub-Signature-256", required = false) String signature) {
+
+        if (!service.verifySignature(body, signature)) {
+            log.warn("Evento de webhook de Meta rechazado: firma ausente o inválida.");
+            return ResponseEntity.status(403).body("Forbidden");
+        }
+
         log.info("Meta webhook event received");
         service.processWebhookEvent(body);
         return ResponseEntity.ok("EVENT_RECEIVED");

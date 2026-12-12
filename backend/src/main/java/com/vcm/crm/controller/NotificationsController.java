@@ -2,6 +2,7 @@ package com.vcm.crm.controller;
 
 import com.vcm.crm.entity.ContractedService;
 import com.vcm.crm.repository.ContractedServiceRepository;
+import com.vcm.crm.security.CurrentUser;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -13,16 +14,19 @@ import java.util.stream.Collectors;
 public class NotificationsController {
 
     private final ContractedServiceRepository csRepo;
+    private final CurrentUser currentUser;
 
-    public NotificationsController(ContractedServiceRepository csRepo) {
+    public NotificationsController(ContractedServiceRepository csRepo, CurrentUser currentUser) {
         this.csRepo = csRepo;
+        this.currentUser = currentUser;
     }
 
+    // La organización sale del usuario autenticado. Antes se tomaba del query
+    // param `orgId` —y caía a 1 si no venía—, así que cualquier usuario con
+    // sesión podía ver los cobros pendientes de otra organización.
     @GetMapping("/pending-collection")
-    public Map<String, Object> pendingCollection(@RequestParam(name = "orgId", required = false) Long orgId) {
-        Long oid = (orgId != null ? orgId : 1L);
-
-        List<ContractedService> list = csRepo.findPendingCollection(oid);
+    public Map<String, Object> pendingCollection() {
+        List<ContractedService> list = csRepo.findPendingCollection(currentUser.orgIdAsLong());
         List<Map<String, Object>> items = list.stream().map(cs -> {
             Map<String, Object> m = new HashMap<>();
             m.put("id", cs.getId());

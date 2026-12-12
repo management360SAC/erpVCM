@@ -37,12 +37,30 @@ public class LeadService {
     // =========================================================
     // Validación de secret para webhook público
     // =========================================================
+    /**
+     * Valida el header X-Webhook-Secret del endpoint público de leads.
+     *
+     * Antes esto fallaba en abierto: si {@code app.leads.publicSecret} no estaba
+     * configurado —y no lo está ni en application.properties ni en el .env— el
+     * método no hacía nada y POST /api/leads/public/{slug} quedaba accesible sin
+     * autenticación desde internet. Ahora la falta de configuración rechaza la
+     * petición en vez de permitirla.
+     */
     public void validateSecret(String secretHeader) {
-        if (StringUtils.hasText(publicSecret)) {
-            if (!StringUtils.hasText(secretHeader) || !publicSecret.equals(secretHeader)) {
-                throw new IllegalStateException("Invalid webhook secret");
-            }
+        if (!StringUtils.hasText(publicSecret)) {
+            throw new IllegalStateException(
+                "El endpoint público de leads está deshabilitado: falta configurar app.leads.publicSecret");
         }
+        if (!StringUtils.hasText(secretHeader) || !constantTimeEquals(publicSecret, secretHeader)) {
+            throw new IllegalStateException("Invalid webhook secret");
+        }
+    }
+
+    /** Comparación en tiempo constante, para no filtrar el secreto por tiempos de respuesta. */
+    private static boolean constantTimeEquals(String expected, String actual) {
+        byte[] a = expected.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] b = actual.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return java.security.MessageDigest.isEqual(a, b);
     }
 
     // =========================================================
