@@ -22,6 +22,8 @@ build/
 .out/
 .next/
 coverage/
+# Salida de Maven (backend/target). Estaba commiteada por no figurar acá.
+target/
 
 # =========================
 # DOCKER
