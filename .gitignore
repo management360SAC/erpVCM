@@ -32,8 +32,12 @@ docker-data/
 # =========================
 # DATABASE / DATA
 # =========================
+# `data/` sigue ignorado: son archivos subidos por clientes (comprobantes de
+# pago, cotizaciones en PDF), no código.
+# `db/` SÍ se versiona: son los scripts de esquema y migración. Tenerlos fuera
+# de git dejaba el estado real de la base reconstruido de memoria, y la
+# migración pendiente de producción existía sólo en una máquina.
 data/
-db/
 *.sqlite
 *.db
 
