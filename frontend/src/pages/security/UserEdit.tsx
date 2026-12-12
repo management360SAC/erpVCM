@@ -136,7 +136,7 @@ export default function UserEdit() {
         {/* Identidad */}
         <Section title="Identidad">
           <Grid container spacing={3}>
-            <Grid item xs={12} md={4}>
+            <Grid size={{ xs: 12, md: 4 }}>
               <TextField
                 select
                 fullWidth
@@ -149,7 +149,7 @@ export default function UserEdit() {
               </TextField>
             </Grid>
 
-            <Grid item xs={12} md={4} sx={{ display: 'flex', alignItems: 'center' }}>
+            <Grid size={{ xs: 12, md: 4 }} sx={{ display: 'flex', alignItems: 'center' }}>
               <Stack direction="row" spacing={2} alignItems="center">
                 <Typography variant="body2" color="text.secondary">Estado</Typography>
                 <Chip
@@ -161,11 +161,11 @@ export default function UserEdit() {
               </Stack>
             </Grid>
 
-            <Grid item xs={12} md={4}>
+            <Grid size={{ xs: 12, md: 4 }}>
               <TextField fullWidth label="Usuario" value={user.username} disabled />
             </Grid>
 
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField
                 fullWidth
                 label="Nombres *"
@@ -175,7 +175,7 @@ export default function UserEdit() {
             </Grid>
 
             {/* opcionales */}
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <TextField
                 fullWidth
                 label="DNI"
@@ -184,7 +184,7 @@ export default function UserEdit() {
               />
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <TextField
                 select
                 fullWidth
@@ -206,7 +206,7 @@ export default function UserEdit() {
         {/* Contacto */}
         <Section title="Contacto">
           <Grid container spacing={6}>
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField
                 fullWidth
                 label="Correo Electrónico *"
@@ -216,7 +216,7 @@ export default function UserEdit() {
               />
             </Grid>
 
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField
                 fullWidth
                 label="Teléfono"
@@ -226,7 +226,7 @@ export default function UserEdit() {
             </Grid>
           </Grid>
 
-          <Grid item xs={12} sx={{ mt: 2 }}>
+          <Grid size={{ xs: 12 }} sx={{ mt: 2 }}>
             <TextField
               fullWidth
               label="Dirección"
@@ -239,7 +239,7 @@ export default function UserEdit() {
         {/* Configuración / Laboral */}
         <Section title="Configuración / Laboral">
           <Grid container spacing={3}>
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField
                 fullWidth
                 label="Cargo"
@@ -248,7 +248,7 @@ export default function UserEdit() {
               />
             </Grid>
 
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField
                 fullWidth
                 label="Fecha de alta"

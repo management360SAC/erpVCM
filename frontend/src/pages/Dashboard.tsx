@@ -24,7 +24,6 @@ import {
   AttachMoney,
   CheckCircle,
   Business,
-  WarningAmber,
 } from "@mui/icons-material";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import AppLayout from "../layout/AppLayout";
@@ -114,7 +113,7 @@ export default function Dashboard() {
 
         <Grid container spacing={3}>
           {/* KPI: Clientes */}
-          <Grid item xs={12} sm={6} lg={3}>
+          <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
             <KpiCard
               title="Clientes registrados"
               value={loading ? "—" : String(data?.totalClientes ?? 0)}
@@ -127,7 +126,7 @@ export default function Dashboard() {
           </Grid>
 
           {/* KPI: Servicios activos */}
-          <Grid item xs={12} sm={6} lg={3}>
+          <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
             <KpiCard
               title="Servicios en ejecución"
               value={loading ? "—" : String(data?.serviciosActivos ?? 0)}
@@ -140,7 +139,7 @@ export default function Dashboard() {
           </Grid>
 
           {/* KPI: Cobrado este mes */}
-          <Grid item xs={12} sm={6} lg={3}>
+          <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
             <KpiCard
               title="Cobrado este mes"
               value={loading ? "—" : PEN(data?.mrrReal ?? 0)}
@@ -153,7 +152,7 @@ export default function Dashboard() {
           </Grid>
 
           {/* KPI: Tasa de cierre */}
-          <Grid item xs={12} sm={6} lg={3}>
+          <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
             <KpiCard
               title="Tasa de cierre"
               value={loading ? "—" : PCT(data?.tasaCierre ?? 0)}
@@ -166,7 +165,7 @@ export default function Dashboard() {
           </Grid>
 
           {/* Avance de Ventas (real vs proyectado) */}
-          <Grid item xs={12} lg={4}>
+          <Grid size={{ xs: 12, lg: 4 }}>
             <Paper
               elevation={0}
               sx={{
@@ -256,7 +255,7 @@ export default function Dashboard() {
           </Grid>
 
           {/* Leads & Pipeline */}
-          <Grid item xs={12} lg={4}>
+          <Grid size={{ xs: 12, lg: 4 }}>
             <Paper
               elevation={0}
               sx={{ p: 3, borderRadius: 2, border: "1px solid #eef2f7", height: "100%" }}
@@ -323,7 +322,7 @@ export default function Dashboard() {
           </Grid>
 
           {/* Portafolio de Servicios */}
-          <Grid item xs={12} lg={4}>
+          <Grid size={{ xs: 12, lg: 4 }}>
             <Paper elevation={0} sx={{ p: 3, borderRadius: 2, border: "1px solid #eef2f7", height: "100%" }}>
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
                 <Business sx={{ color: "primary.main" }} />

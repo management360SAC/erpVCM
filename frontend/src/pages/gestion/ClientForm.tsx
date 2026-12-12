@@ -172,7 +172,7 @@ export default function ClientForm() {
         {errMsg && <Alert severity="error" sx={{ mb: 2 }}>{errMsg}</Alert>}
 
         <Grid container spacing={2}>
-          <Grid item xs={12} md={6}>
+          <Grid size={{ xs: 12, md: 6 }}>
             <TextField
               label="Razón Social"
               fullWidth
@@ -182,7 +182,7 @@ export default function ClientForm() {
             />
           </Grid>
 
-          <Grid item xs={12} md={3}>
+          <Grid size={{ xs: 12, md: 3 }}>
             <TextField
               label="RUC / Tax ID"
               fullWidth
@@ -191,7 +191,7 @@ export default function ClientForm() {
             />
           </Grid>
 
-          <Grid item xs={12} md={6}>
+          <Grid size={{ xs: 12, md: 6 }}>
             <TextField
               label="Correo"
               fullWidth
@@ -200,7 +200,7 @@ export default function ClientForm() {
             />
           </Grid>
 
-          <Grid item xs={12} md={6}>
+          <Grid size={{ xs: 12, md: 6 }}>
             <TextField
               label="Teléfono"
               fullWidth

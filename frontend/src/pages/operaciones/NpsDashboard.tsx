@@ -217,16 +217,16 @@ export default function NpsDashboard() {
 
       {/* KPIs principales */}
       <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid item xs={6} md={3}>
+        <Grid size={{ xs: 6, md: 3 }}>
           <StatCard title="NPS" value={summary?.nps ?? 0} />
         </Grid>
-        <Grid item xs={6} md={3}>
+        <Grid size={{ xs: 6, md: 3 }}>
           <StatCard title="Tasa de respuesta" value={summary?.responseRate ?? 0} suffix="%" />
         </Grid>
-        <Grid item xs={6} md={3}>
+        <Grid size={{ xs: 6, md: 3 }}>
           <StatCard title="Respondidas" value={summary?.responses ?? 0} help={`de ${summary?.sent ?? 0} enviadas`} />
         </Grid>
-        <Grid item xs={6} md={3}>
+        <Grid size={{ xs: 6, md: 3 }}>
           <StatCard title="NPS prom." value={summary?.csatAvg ?? 0} help="Promedio pregunta 5 (0-10)" />
         </Grid>
       </Grid>
@@ -236,7 +236,7 @@ export default function NpsDashboard() {
         {Q_LABELS.map((label, idx) => {
           const avg = [summary?.avgQ1, summary?.avgQ2, summary?.avgQ3, summary?.avgQ4][idx] ?? 0;
           return (
-            <Grid item xs={6} md={3} key={label}>
+            <Grid size={{ xs: 6, md: 3 }} key={label}>
               <AvgQuestionCard label={`P${idx + 1}: ${label}`} avg={avg} />
             </Grid>
           );
@@ -245,7 +245,7 @@ export default function NpsDashboard() {
 
       {/* Gráficas */}
       <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid item xs={12} md={6}>
+        <Grid size={{ xs: 12, md: 6 }}>
           <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3, height: 260 }}>
             <Typography fontWeight={700} sx={{ mb: 1 }}>Distribución NPS (P5)</Typography>
             <ResponsiveContainer width="100%" height="85%">
@@ -263,7 +263,7 @@ export default function NpsDashboard() {
           </Paper>
         </Grid>
 
-        <Grid item xs={12} md={6}>
+        <Grid size={{ xs: 12, md: 6 }}>
           <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3, height: 260 }}>
             <Typography fontWeight={700} sx={{ mb: 1 }}>Promedios por pregunta (P1-P4)</Typography>
             <ResponsiveContainer width="100%" height="85%">

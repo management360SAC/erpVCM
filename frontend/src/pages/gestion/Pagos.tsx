@@ -78,16 +78,6 @@ async function ensureOpenInvoice(contractedServiceId: number) {
   }>;
 }
 
-async function getInvoiceSummary(invoiceId: number) {
-  const res = await fetch(`/api/billing/invoices/${invoiceId}`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
-  });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json() as Promise<{
-    id: number; number: string; total: number; paid: number; balance: number; status: string;
-  }>;
-}
-
 async function getPaymentsByInvoice(invoiceId: number) {
   const res = await fetch(`/api/billing/payments/by-invoice/${invoiceId}`, {
     headers: { Authorization: `Bearer ${getToken()}` },
@@ -845,7 +835,7 @@ export default function Pagos() {
                 <Typography variant="body2" color="text.secondary">Sin pagos registrados aún.</Typography>
               ) : (
                 <Stack spacing={1}>
-                  {histData.payments.map((p, i) => {
+                  {histData.payments.map((p) => {
                     const isCorr = p.status === "CORREGIDO";
                     return (
                       <Paper key={p.id} variant="outlined"

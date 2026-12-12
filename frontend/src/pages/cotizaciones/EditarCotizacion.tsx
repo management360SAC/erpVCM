@@ -144,37 +144,37 @@ export default function EditarCotizacion() {
               Información general
             </Typography>
             <Grid container spacing={2}>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">Número</Typography>
                 <Typography fontWeight={700}>{quote.number}</Typography>
               </Grid>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">Estado</Typography>
                 <Box sx={{ mt: 0.5 }}>
                   <Chip size="small" label={st?.label} color={st?.color} />
                 </Box>
               </Grid>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">Email destino</Typography>
                 <Typography>{quote.emailTo ?? "—"}</Typography>
               </Grid>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">Sector</Typography>
                 <Typography>{quote.sector}</Typography>
               </Grid>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">Subtotal</Typography>
                 <Typography>{fmtMoney(quote.subTotal, quote.currency)}</Typography>
               </Grid>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">IGV (18%)</Typography>
                 <Typography>{fmtMoney(quote.igv, quote.currency)}</Typography>
               </Grid>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">Total</Typography>
                 <Typography fontWeight={800} color="#f97316">{fmtMoney(quote.total, quote.currency)}</Typography>
               </Grid>
-              <Grid item xs={6} md={3}>
+              <Grid size={{ xs: 6, md: 3 }}>
                 <Typography variant="caption" color="text.secondary">Creado</Typography>
                 <Typography>
                   {quote.createdAt ? new Date(quote.createdAt).toLocaleDateString("es-PE") : "—"}

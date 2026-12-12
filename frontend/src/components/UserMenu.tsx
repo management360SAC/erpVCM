@@ -14,6 +14,7 @@ import LockResetIcon from '@mui/icons-material/LockReset'
 import PowerSettingsNewIcon from '@mui/icons-material/PowerSettingsNew'
 import CloseIcon from '@mui/icons-material/Close'
 import { resetPassword } from '../apis/auth'
+import { clearSession, readSession } from '../apis/session'
 import { useNavigate } from 'react-router-dom'
 
 type UserMenuProps = {
@@ -44,7 +45,7 @@ export default function UserMenu(props: UserMenuProps) {
     phone,
     avatarUrl,
   } = useMemo(() => {
-    const ls = (k: string) => localStorage.getItem(k) || undefined
+    const ls = (k: string) => readSession(k) || undefined
     return {
       name: props.name ?? ls('userFullName') ?? ls('nombre') ?? ls('name') ?? 'Usuario',
       role: (props.role ?? ls('role') ?? ls('rol') ?? 'ADMIN').toUpperCase(),
@@ -73,15 +74,7 @@ export default function UserMenu(props: UserMenuProps) {
   }
 
   const handleLogout = () => {
-    localStorage.removeItem('accessToken')
-    localStorage.removeItem('refreshToken')
-    localStorage.removeItem('token')
-    localStorage.removeItem('userFullName')
-    localStorage.removeItem('rol')
-    localStorage.removeItem('role')
-    localStorage.removeItem('email')
-    localStorage.removeItem('celular')
-    localStorage.removeItem('avatarUrl')
+    clearSession()
     nav('/login')
   }
 

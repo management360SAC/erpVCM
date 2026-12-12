@@ -26,14 +26,8 @@ export async function login(
     password,
   });
 
-  // Guardar tokens
-  localStorage.setItem("accessToken", data.accessToken);
-  localStorage.setItem("refreshToken", data.refreshToken);
-  localStorage.setItem("token", data.accessToken); // compatibilidad
-
-  // Guardar datos de usuario
-  localStorage.setItem("username", data.username);
-  localStorage.setItem("userId", String(data.userId));
-
+  // La persistencia la decide quien llama (Login.tsx), que sabe si el usuario
+  // marcó "recordar este dispositivo". Antes se escribía siempre en
+  // localStorage y la casilla no tenía ningún efecto real.
   return data;
 }

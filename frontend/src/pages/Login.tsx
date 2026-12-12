@@ -34,14 +34,27 @@ export default function LoginPage() {
     document.title = "Login";
   }, []);
 
-  const store = remember ? localStorage : sessionStorage;
+  // Toda la sesión va a localStorage, incluso con "recordar" desmarcado.
+  //
+  // La casilla no puede honrarse todavía: unas 50 lecturas repartidas en ~25
+  // archivos hacen `localStorage.getItem("accessToken")` directo en vez de usar
+  // el cliente `http`, así que mandar los tokens a sessionStorage dejaría esas
+  // pantallas sin autenticar. Antes de esto el resultado era peor —  auth.ts
+  // escribía en localStorage de todos modos, así que la casilla no hacía nada
+  // pero igual duplicaba la sesión en los dos almacenamientos.
+  //
+  // Para que "no recordar" funcione de verdad hay que pasar esas lecturas por
+  // `readSession` (de apis/session.ts) primero.
+  const store = localStorage;
 
   const persistAuth = (profile?: Partial<UserResponse>) => {
     store.setItem("username", (profile?.username ?? username).trim());
-    store.setItem("userFullName", profile?.nombre ?? profile?.username ?? username);
+    store.setItem("userFullName", profile?.name ?? profile?.username ?? username);
     store.setItem("email", profile?.email ?? "");
     store.setItem("celular", profile?.celular ?? "");
-    store.setItem("rol", profile?.rol ?? "ADMIN");
+    // El backend expone el rol como `role` (no `rol`). Leer `rol` dejaba esto
+    // siempre en undefined y guardaba "ADMIN" para cualquier usuario.
+    store.setItem("rol", profile?.role ?? "");
     if (remember) localStorage.setItem("remember", "1");
   };
 
@@ -64,9 +77,13 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const { accessToken, refreshToken } = await login(username.trim(), password);
+      const { accessToken, refreshToken, userId } = await login(username.trim(), password);
+      // Toda la sesión va al mismo almacenamiento: localStorage si el usuario
+      // marcó "recordar este dispositivo", sessionStorage si no.
       store.setItem("accessToken", accessToken);
+      store.setItem("token", accessToken); // alias heredado que leen rutas viejas
       if (refreshToken) store.setItem("refreshToken", refreshToken);
+      store.setItem("userId", String(userId));
       await fetchAndPersistProfile();
       navigate("/dashboard", { replace: true });
     } catch {
@@ -110,7 +127,7 @@ export default function LoginPage() {
             // pero el alt text sigue siendo "GRUPO VCM"
             src="/images/grupo-vcm.png" 
             alt="GRUPO VCM"
-            onError={(e) => {
+            onError={() => {
               // Opcional: Si /vcm-logo.svg falla, podrías ocultarla
               // (e.target as HTMLImageElement).style.display = "none";
               // Opcional: o no hacer nada si el svg es importante

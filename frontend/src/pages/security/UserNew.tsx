@@ -164,7 +164,7 @@ export default function UserNew() {
         {/* Identidad */}
         <Section title="Identidad">
           <Grid container spacing={3}>
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <TextField
                 fullWidth type="number" label="Org ID *"
                 value={form.orgId}
@@ -173,7 +173,7 @@ export default function UserNew() {
               />
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <TextField
                 select fullWidth label="Perfil *"
                 value={form.rol}
@@ -183,7 +183,7 @@ export default function UserNew() {
               </TextField>
             </Grid>
 
-            <Grid item xs={12} md={3} sx={{ display: 'flex', alignItems: 'center' }}>
+            <Grid size={{ xs: 12, md: 3 }} sx={{ display: 'flex', alignItems: 'center' }}>
               <Stack direction="row" spacing={2} alignItems="center">
                 <Typography variant="body2" color="text.secondary">Estado</Typography>
                 <Chip
@@ -195,23 +195,23 @@ export default function UserNew() {
               </Stack>
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <TextField fullWidth label="Usuario *" value={form.username} onChange={handle('username')} />
             </Grid>
 
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField fullWidth label="Nombres *" value={form.nombre} onChange={handle('nombre')} />
             </Grid>
 
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField fullWidth type="password" label="Contraseña *" value={form.password} onChange={handle('password')} />
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <TextField fullWidth label="DNI" value={form.dni} onChange={handle('dni')} />
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <TextField
                 select fullWidth label="Sexo"
                 value={form.sexoUI}
@@ -226,14 +226,14 @@ export default function UserNew() {
         {/* Contacto */}
         <Section title="Contacto">
           <Grid container spacing={6}>
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField fullWidth label="Correo Electrónico *" type="email" value={form.email} onChange={handle('email')} />
             </Grid>
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField fullWidth label="Teléfono" value={form.celular} onChange={handle('celular')} />
             </Grid>
           </Grid>
-          <Grid item xs={12} style={{ marginTop: 16 }}>
+          <Grid size={{ xs: 12 }} style={{ marginTop: 16 }}>
             <TextField fullWidth label="Dirección" value={form.direccion} onChange={handle('direccion')} />
           </Grid>
         </Section>
@@ -241,10 +241,10 @@ export default function UserNew() {
         {/* Configuración / Laboral */}
         <Section title="Configuración / Laboral">
           <Grid container spacing={3}>
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField fullWidth label="Cargo" value={form.cargo} onChange={handle('cargo')} />
             </Grid>
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <TextField
                 fullWidth label="Fecha de alta"
                 type="date"

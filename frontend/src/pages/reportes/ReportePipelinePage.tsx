@@ -91,14 +91,14 @@ export default function ReportePipelinePage() {
 
       {/* KPIs */}
       <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <KpiCard label="Valor pipeline (filtro)" value={PEN(pipeline)}
             icon={<TrendingUpOutlinedIcon fontSize="large" />} color="#f57c00" loading={loading && !total} />
         </Grid>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <KpiCard label="Deals ganados" value={ganadas} color="#2e7d32" loading={loading && !total} />
         </Grid>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <KpiCard label="Deals perdidos" value={perdidas} color="#c62828" loading={loading && !total} />
         </Grid>
       </Grid>

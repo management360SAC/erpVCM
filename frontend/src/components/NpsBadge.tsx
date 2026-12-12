@@ -10,7 +10,6 @@ export default function NpsBadge({ label }: { label: NpsLabel }) {
 
   const isPromoter = norm === "promoter" || norm === "promotor";
   const isPassive  = norm === "passive"  || norm === "pasivo";
-  const isDetractor = norm === "detractor";
 
   const color = isPromoter ? "success" : isPassive ? "default" : "error";
   const text  = isPromoter ? "Promotor" : isPassive ? "Pasivo" : "Detractor";

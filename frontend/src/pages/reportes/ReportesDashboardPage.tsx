@@ -3,8 +3,18 @@ import {
   Alert, Box, CircularProgress, Grid, Paper, Typography,
 } from "@mui/material";
 import {
-  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
-  CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  PieChart,
+  Pie,
+  Cell,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
 } from "recharts";
 import AssessmentOutlinedIcon from "@mui/icons-material/AssessmentOutlined";
 import PeopleAltOutlinedIcon from "@mui/icons-material/PeopleAltOutlined";
@@ -75,7 +85,7 @@ export default function ReportesDashboardPage() {
         <>
           {/* ── KPI Cards ─────────────────────────────────────────── */}
           <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <KpiCard
                 label="Total Clientes"
                 value={kpi?.totalClientes ?? "—"}
@@ -85,7 +95,7 @@ export default function ReportesDashboardPage() {
                 loading={!kpi}
               />
             </Grid>
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <KpiCard
                 label="Pagos en el período"
                 value={kpi ? PEN(kpi.pagosMesTotal) : "—"}
@@ -95,7 +105,7 @@ export default function ReportesDashboardPage() {
                 loading={!kpi}
               />
             </Grid>
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <KpiCard
                 label="Facturas Pendientes"
                 value={kpi ? PEN(kpi.facturasPendienteMonto) : "—"}
@@ -105,7 +115,7 @@ export default function ReportesDashboardPage() {
                 loading={!kpi}
               />
             </Grid>
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <KpiCard
                 label="Pipeline (Deals abiertos)"
                 value={kpi ? PEN(kpi.pipelineValue) : "—"}
@@ -119,7 +129,7 @@ export default function ReportesDashboardPage() {
 
           {/* ── KPI extra ─────────────────────────────────────────── */}
           <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <KpiCard
                 label="Leads nuevos en el período"
                 value={kpi?.leadsNuevosMes ?? "—"}
@@ -127,7 +137,7 @@ export default function ReportesDashboardPage() {
                 loading={!kpi}
               />
             </Grid>
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <KpiCard
                 label="Servicios Pendientes"
                 value={kpi?.serviciosPendientes ?? "—"}
@@ -140,7 +150,7 @@ export default function ReportesDashboardPage() {
           {/* ── Gráficas ──────────────────────────────────────────── */}
           <Grid container spacing={2}>
             {/* Pagos por mes */}
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <Typography fontWeight={700} sx={{ mb: 1.5 }}>
                   Pagos por mes (últ. 12 meses)
@@ -164,7 +174,7 @@ export default function ReportesDashboardPage() {
             </Grid>
 
             {/* Leads por mes */}
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <Typography fontWeight={700} sx={{ mb: 1.5 }}>
                   Leads por mes (últ. 12 meses)
@@ -188,7 +198,7 @@ export default function ReportesDashboardPage() {
             </Grid>
 
             {/* Clientes por sector */}
-            <Grid item xs={12} md={5}>
+            <Grid size={{ xs: 12, md: 5 }}>
               <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <Typography fontWeight={700} sx={{ mb: 1.5 }}>
                   Distribución por sector
@@ -207,7 +217,7 @@ export default function ReportesDashboardPage() {
                         cx="50%" cy="50%"
                         outerRadius={90}
                         label={({ name, percent }) =>
-                          `${name} ${(percent * 100).toFixed(0)}%`
+                          `${name} ${(Number(percent ?? 0) * 100).toFixed(0)}%`
                         }
                       >
                         {kpi!.clientesPorSector.map((_, i) => (
@@ -222,7 +232,7 @@ export default function ReportesDashboardPage() {
             </Grid>
 
             {/* Resumen numérico */}
-            <Grid item xs={12} md={7}>
+            <Grid size={{ xs: 12, md: 7 }}>
               <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3, height: "100%" }}>
                 <Typography fontWeight={700} sx={{ mb: 2 }}>
                   Resumen del período

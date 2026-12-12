@@ -33,9 +33,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import DoneAllIcon from "@mui/icons-material/DoneAll";
-import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
 import CancelIcon from "@mui/icons-material/Cancel";
-import ConstructionIcon from "@mui/icons-material/Construction";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import AddIcon from "@mui/icons-material/Add";
 import EditCalendarIcon from "@mui/icons-material/EditCalendar";
@@ -52,8 +50,6 @@ import type {
 import {
   listContractedServices,
   updateExecutionStatus,
-  recomputeStates,
-  completeIfPossible,
 } from "../../apis/contractedServicesApi";
 
 /* ================= Helpers de presentación ================= */
@@ -279,18 +275,6 @@ export default function ServiciosContratados() {
     }
   };
 
-  const onRecompute = async (id: number) => {
-    try {
-      await recomputeStates(id);
-      fetchData();
-    } catch (e: any) {
-      const msg =
-        e?.response?.data?.message || e?.message || "No se pudo recalcular.";
-      setErrorMsg(msg);
-      console.error("recomputeStates ->", e);
-    }
-  };
-
   const onComplete = async (id: number) => {
     try {
       await updateExecutionStatus(id, "COMPLETADO");
@@ -300,13 +284,6 @@ export default function ServiciosContratados() {
         e?.response?.data?.message || e?.message || "No se pudo completar.";
       setErrorMsg(msg);
     }
-  };
-
-  const goCreateOS = (row: ContractedServiceDTO) => {
-    navigate(`/ops/os/new?contractedServiceId=${row.id}`);
-  };
-  const goManageOS = (row: ContractedServiceDTO) => {
-    navigate(`/ops/os?contractedServiceId=${row.id}`);
   };
 
   const filtered = useMemo(() => rows, [rows]);

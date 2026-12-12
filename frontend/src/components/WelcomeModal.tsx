@@ -7,7 +7,8 @@ type Props = {
   title: string;
   subtitle?: string;
   body?: string;
-  imageSrc?: string; // opcional, por si usas imagen
+  // imageSrc se quito: el componente nunca renderizaba la imagen (prop aceptada
+  // e ignorada en silencio). Si se vuelve a necesitar, hay que pintarla tambien.
 };
 
 export default function WelcomeModal({
@@ -16,7 +17,6 @@ export default function WelcomeModal({
   title,
   subtitle,
   body,
-  imageSrc = "/welcome-star.png",
 }: Props) {
   if (!open) return null;
 

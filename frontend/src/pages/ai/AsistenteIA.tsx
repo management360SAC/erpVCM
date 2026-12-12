@@ -1,5 +1,6 @@
 // src/pages/ai/AsistenteIA.tsx
 import { useState, useRef, useEffect, type KeyboardEvent } from "react";
+import { sanitizeHtml } from "../../utils/sanitizeHtml";
 import {
   Alert, Avatar, Box, Button, Chip, CircularProgress,
   IconButton, Paper, Tab, Tabs, TextField, Tooltip, Typography,
@@ -177,7 +178,7 @@ function Bubble({ msg, onSendEmail }: { msg: Message; onSendEmail?: (d: EmailDra
             <Typography variant="body2" sx={{ mb: 1 }}><b>Asunto:</b> {draft.subject}</Typography>
             <Box sx={{ p: 1.5, bgcolor: "white", borderRadius: 1, border: `1px solid ${BORDER}`, mb: 1.5 }}>
               <Typography variant="body2" color="text.secondary" sx={{ fontSize: 12 }}
-                dangerouslySetInnerHTML={{ __html: draft.htmlBody }} />
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(draft.htmlBody) }} />
             </Box>
             {onSendEmail && (
               <Button size="small" variant="contained" startIcon={<SendIcon />}

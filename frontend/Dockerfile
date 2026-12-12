@@ -6,10 +6,10 @@ RUN npm ci
 COPY . .
 ARG VITE_API_BASE
 ENV VITE_API_BASE=$VITE_API_BASE
-# npm run build corre "tsc -b && vite build"; hay errores de TS preexistentes
-# (API vieja de MUI Grid vs @mui/material v7) sin relación con este cambio.
-# Igual que el dev server (que tampoco type-checkea), solo empaquetamos con vite build.
-RUN npx vite build
+# "npm run build" es "tsc -b && vite build". Antes se saltaba el tsc con
+# `npx vite build` porque había 135 errores de TypeScript preexistentes; ya
+# están resueltos, así que la imagen vuelve a verificar tipos al construirse.
+RUN npm run build
 
 FROM nginx:1.27-alpine
 COPY --from=build /app/dist /usr/share/nginx/html

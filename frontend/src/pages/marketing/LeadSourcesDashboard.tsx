@@ -4,9 +4,15 @@ import {
   Box, Grid, Paper, Typography, CircularProgress, Select, MenuItem,
   FormControl, InputLabel, Alert, Card, CardContent, Stack, Chip
 } from "@mui/material";
-import { 
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  Cell, Legend, PieChart, Pie
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
 } from "recharts";
 import { 
   TrendingUp, Assessment, Source, Description 
@@ -141,7 +147,7 @@ export default function LeadSourcesDashboard() {
         <>
           {/* Cards de resumen */}
           <Grid container spacing={3} sx={{ mb: 3 }}>
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <Card elevation={0} sx={{ 
                 border: "1px solid #e3f2fd", 
                 borderRadius: 3,
@@ -170,7 +176,7 @@ export default function LeadSourcesDashboard() {
               </Card>
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <Card elevation={0} sx={{ 
                 border: "1px solid #e8f5e9", 
                 borderRadius: 3,
@@ -202,7 +208,7 @@ export default function LeadSourcesDashboard() {
               </Card>
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <Card elevation={0} sx={{ 
                 border: "1px solid #fff3e0", 
                 borderRadius: 3,
@@ -238,7 +244,7 @@ export default function LeadSourcesDashboard() {
           {/* Gráficos */}
           <Grid container spacing={3}>
             {/* Gráfico de barras - Por Fuente */}
-            <Grid item xs={12} lg={6}>
+            <Grid size={{ xs: 12, lg: 6 }}>
               <Paper elevation={0} sx={{ 
                 p: 3, 
                 border: "1px solid #eef2f7", 
@@ -272,7 +278,7 @@ export default function LeadSourcesDashboard() {
                         }}
                       />
                       <Bar dataKey="total" name="Leads" radius={[8, 8, 0, 0]}>
-                        {stats.bySource.map((entry, index) => (
+                        {stats.bySource.map((_, index) => (
                           <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                         ))}
                       </Bar>
@@ -293,7 +299,7 @@ export default function LeadSourcesDashboard() {
             </Grid>
 
             {/* Gráfico de barras - Por Formulario */}
-            <Grid item xs={12} lg={6}>
+            <Grid size={{ xs: 12, lg: 6 }}>
               <Paper elevation={0} sx={{ 
                 p: 3, 
                 border: "1px solid #eef2f7", 
@@ -327,7 +333,7 @@ export default function LeadSourcesDashboard() {
                         }}
                       />
                       <Bar dataKey="total" name="Leads" radius={[8, 8, 0, 0]}>
-                        {stats.byForm.map((entry, index) => (
+                        {stats.byForm.map((_, index) => (
                           <Cell key={`cell-${index}`} fill={COLORS[(index + 2) % COLORS.length]} />
                         ))}
                       </Bar>
@@ -349,7 +355,7 @@ export default function LeadSourcesDashboard() {
 
             {/* Lista detallada de fuentes */}
             {stats.bySource && stats.bySource.length > 0 && (
-              <Grid item xs={12} md={6}>
+              <Grid size={{ xs: 12, md: 6 }}>
                 <Paper elevation={0} sx={{ 
                   p: 3, 
                   border: "1px solid #eef2f7", 
@@ -401,7 +407,7 @@ export default function LeadSourcesDashboard() {
 
             {/* Lista detallada de formularios */}
             {stats.byForm && stats.byForm.length > 0 && (
-              <Grid item xs={12} md={6}>
+              <Grid size={{ xs: 12, md: 6 }}>
                 <Paper elevation={0} sx={{ 
                   p: 3, 
                   border: "1px solid #eef2f7", 

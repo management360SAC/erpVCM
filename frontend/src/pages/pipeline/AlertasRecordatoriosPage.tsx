@@ -1,5 +1,5 @@
 // src/pages/alertas/AlertasRecordatoriosPage.tsx
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Avatar,
   Box,
@@ -44,7 +44,6 @@ import {
 } from "../../apis/alertsApi";
 
 import DeleteOutline from "@mui/icons-material/DeleteOutline";
-import PlayArrow from "@mui/icons-material/PlayArrow";
 import PauseCircle from "@mui/icons-material/PauseCircle";
 import Edit from "@mui/icons-material/Edit";
 import Add from "@mui/icons-material/Add";

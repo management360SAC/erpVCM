@@ -30,7 +30,11 @@ export type UpdateServiceRequest = Partial<{
 }>;
 
 // Pequeño helper: siempre devolvemos "MENSUAL"
-function normalizeBillingModel(v?: BillingModel | string): BillingModel {
+// OJO: ignora el valor recibido a propósito y fuerza "MENSUAL", así que
+// createService/updateService descartan el modelo que elige el usuario.
+// No se corrige acá: el enum billing_model de la BD no tiene FIJO/VARIABLE
+// (la migración 03_billing_model_types.sql está .disabled y fuera de git).
+function normalizeBillingModel(_v?: BillingModel | string): BillingModel {
   return "MENSUAL";
 }
 

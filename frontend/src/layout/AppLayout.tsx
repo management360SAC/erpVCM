@@ -50,7 +50,6 @@ import NoteAddOutlinedIcon from "@mui/icons-material/NoteAddOutlined";
 
 // Operaciones/Postventa
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
-import ChecklistRtlOutlinedIcon from "@mui/icons-material/ChecklistRtlOutlined";
 import TrackChangesOutlinedIcon from "@mui/icons-material/TrackChangesOutlined";
 import SentimentSatisfiedAltOutlinedIcon from "@mui/icons-material/SentimentSatisfiedAltOutlined";
 
@@ -81,6 +80,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 
 // Menú de usuario (avatar superior derecha)
 import UserMenu from "../components/UserMenu";
+import { clearSession, readSession } from "../apis/session";
 
 // ==== Layout tokens ====
 const drawerWidthOpen = 260;
@@ -88,7 +88,6 @@ const drawerWidthClosed = 68;
 
 // Colores basados en el logo VCM
 const VCM_ORANGE = "#f57c00";
-const VCM_ORANGE_SOFT = "#fff7ed";
 const VCM_BG_SOFT = "#fff7ed";
 
 const openedMixin = (theme: any) => ({
@@ -120,7 +119,8 @@ const Drawer = styled(MuiDrawer, {
     borderRight: "1px solid #f1c9a5",
     backgroundColor: "#fffaf5",
     boxShadow: "2px 0 16px rgba(245,124,0,0.08)",
-    overflowX: "hidden",
+    // overflowX lo aporta openedMixin/closedMixin en el spread de abajo;
+    // declararlo acá quedaba sobrescrito con el mismo valor.
     top: 0,
     height: "100%",
     ...(open ? openedMixin(theme) : closedMixin(theme)),
@@ -272,7 +272,7 @@ type Props = {
 export default function AppLayout({ children, title, showFilters }: Props) {
   const navigate = useNavigate();
   const username = useMemo(
-    () => (localStorage.getItem("username") ?? "usuario").toUpperCase(),
+    () => (readSession("username") ?? "usuario").toUpperCase(),
     []
   );
   const [year, setYear] = useState<number>(new Date().getFullYear());
@@ -283,8 +283,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
   const mini = !sideOpen;
 
   const onLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("username");
+    clearSession();
     navigate("/login", { replace: true });
   };
 

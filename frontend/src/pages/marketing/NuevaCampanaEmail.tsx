@@ -1,5 +1,6 @@
 // src/pages/marketing/NuevaCampanaEmail.tsx
 import { useEffect, useState, useMemo } from "react";
+import { sanitizeHtml } from "../../utils/sanitizeHtml";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -729,7 +730,7 @@ export default function NuevaCampanaEmail() {
           >
             <div
               dangerouslySetInnerHTML={{
-                __html: previewHtml,
+                __html: sanitizeHtml(previewHtml),
               }}
             />
           </Paper>

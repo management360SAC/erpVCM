@@ -112,19 +112,19 @@ export default function PermissionMatrix({ value, onChange }: Props) {
             const allOn = sec.items.every(i => set.has(i.key))
             return (
               <Fragment key={sec.key}>
-                <Grid item xs={12} md={6}>
+                <Grid size={{ xs: 12, md: 6 }}>
                   <Box sx={{ p:2, border:'1px dashed #e5e9f0', borderRadius:2 }}>
                     <Box sx={{ display:'flex', alignItems:'center', justifyContent:'space-between', mb:1 }}>
                       <b>{sec.title}</b>
                       <FormControlLabel
-                        control={<Switch checked={allOn} onChange={(e,c)=>setSection(sec,c)} />}
+                        control={<Switch checked={allOn} onChange={(_e,c)=>setSection(sec,c)} />}
                         label="Todos"
                       />
                     </Box>
                     <Divider sx={{ mb:1 }} />
                     <Grid container>
                       {sec.items.map(it => (
-                        <Grid item xs={12} sm={6} key={it.key}>
+                        <Grid size={{ xs: 12, sm: 6 }} key={it.key}>
                           <FormControlLabel
                             control={<Switch checked={set.has(it.key)} onChange={()=>toggle(it.key)} />}
                             label={it.label}
@@ -134,7 +134,7 @@ export default function PermissionMatrix({ value, onChange }: Props) {
                     </Grid>
                   </Box>
                 </Grid>
-                {idx % 2 === 1 && <Grid item xs={12} />}
+                {idx % 2 === 1 && <Grid size={{ xs: 12 }} />}
               </Fragment>
             )
           })}

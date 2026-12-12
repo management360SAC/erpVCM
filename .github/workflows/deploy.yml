@@ -1,0 +1,214 @@
+name: CI + Deploy
+
+# Cada push a main: construye, y si el build pasa, despliega al servidor.
+# Cada pull request a main: solo construye (nunca despliega).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Dos pushes seguidos no deben desplegar en paralelo sobre el mismo servidor.
+# El último gana; el anterior se cancela sólo si aún no empezó a desplegar.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # ===================================================================
+  #  1) BUILD — es el gate real del deploy
+  # ===================================================================
+  build:
+    name: Build (backend + frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ---------- Frontend ----------
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias del frontend
+        working-directory: frontend
+        run: npm ci
+
+      # Bloqueante: el typecheck quedó en 0 errores (venía de 135, resueltos
+      # al migrar Grid a la API de MUI v7, quitar @types/axios y limpiar las
+      # declaraciones sin usar). Si vuelve a romperse, el deploy se detiene acá
+      # en vez de llegar a producción.
+      - name: Typecheck del frontend (bloqueante)
+        working-directory: frontend
+        run: npx tsc -b
+
+      # El Dockerfile del frontend corre `npx vite build` directo; acá se usa
+      # `npm run build`, que es `tsc -b && vite build`, para cubrir ambos.
+      - name: Build del frontend (bloqueante)
+        working-directory: frontend
+        run: npm run build
+
+      # ---------- Backend ----------
+      - name: Setup Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '8'
+          cache: maven
+
+      # Bloquea el deploy si el backend no compila. Se usa Maven directo en vez
+      # de `docker build` porque aquí sí hay caché de ~/.m2 entre corridas; el
+      # Dockerfile reconstruye desde cero y tarda varios minutos.
+      - name: Compilar y empaquetar el backend (bloqueante)
+        working-directory: backend
+        run: mvn -B -ntp clean package -DskipTests
+
+      - name: Verificar que el WAR se generó
+        working-directory: backend
+        run: test -f target/ROOT.war && ls -lh target/ROOT.war
+
+  # ===================================================================
+  #  2) DEPLOY — sólo en push a main, y sólo si `build` pasó
+  # ===================================================================
+  deploy:
+    name: Deploy a producción
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Permite exigir aprobación manual: Settings → Environments → production
+    # → Required reviewers. Sin reviewers configurados, despliega directo.
+    environment:
+      name: production
+      url: https://crm.vcm.com.pe
+
+    steps:
+      - name: Preparar clave SSH
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          # Fija la huella del host: evita aceptar a ciegas un servidor
+          # distinto si alguien secuestra el DNS/IP.
+          printf '%s\n' "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Desplegar en el servidor
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
+              -o BatchMode=yes -o ConnectTimeout=15 \
+              "$SSH_USER@$SSH_HOST" \
+              APP_DIR="$APP_DIR" GIT_SHA="$GIT_SHA" 'bash -seuo pipefail' <<'REMOTE'
+            cd "$APP_DIR"
+
+            echo "==> Commit actualmente desplegado: $(git rev-parse --short HEAD)"
+            PREV_SHA="$(git rev-parse HEAD)"
+            echo "PREV_SHA=$PREV_SHA" > /tmp/vcm-deploy-prev
+
+            echo "==> Trayendo $GIT_SHA"
+            git fetch --prune origin
+            git checkout --force "$GIT_SHA"
+
+            # NOTA DELIBERADA: no se corre ninguna migración de base de datos
+            # aquí. Los scripts de db/mysql-init/ NO están todos en git y el
+            # 99_produccion_pendiente.sql está pensado para correrse a mano,
+            # statement por statement, con backup previo. Si este deploy
+            # incluye código que necesita columnas nuevas, aplicá la migración
+            # ANTES de hacer el push.
+
+            echo "==> Reconstruyendo y levantando contenedores"
+            docker compose up -d --build --remove-orphans
+
+            echo "==> Limpiando imágenes huérfanas"
+            docker image prune -f || true
+
+            echo "==> Estado de los servicios"
+            docker compose ps
+          REMOTE
+
+      - name: Verificar salud del backend
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
+              -o BatchMode=yes -o ConnectTimeout=15 \
+              "$SSH_USER@$SSH_HOST" \
+              APP_DIR="$APP_DIR" 'bash -seuo pipefail' <<'REMOTE'
+            cd "$APP_DIR"
+            echo "==> Esperando que el backend responda (hasta 90s)"
+            for i in $(seq 1 18); do
+              if curl -fsS --max-time 5 http://localhost:8080/actuator/health > /tmp/health.json 2>/dev/null; then
+                echo "Backend OK: $(cat /tmp/health.json)"
+                exit 0
+              fi
+              echo "  intento $i/18 — todavía no responde"
+              sleep 5
+            done
+            echo "ERROR: el backend no respondió en /actuator/health tras 90s"
+            docker compose logs --tail=80 backend || true
+            exit 1
+          REMOTE
+
+      - name: Verificar que el frontend sirve
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
+              -o BatchMode=yes -o ConnectTimeout=15 \
+              "$SSH_USER@$SSH_HOST" \
+              'curl -fsS --max-time 10 -o /dev/null -w "frontend HTTP %{http_code}\n" http://localhost:5173/'
+
+      # Si el healthcheck falló, volver al commit anterior y relevantar.
+      - name: Rollback automático si el deploy quedó sin salud
+        if: failure()
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
+              -o BatchMode=yes -o ConnectTimeout=15 \
+              "$SSH_USER@$SSH_HOST" \
+              APP_DIR="$APP_DIR" 'bash -seuo pipefail' <<'REMOTE'
+            cd "$APP_DIR"
+            if [ ! -f /tmp/vcm-deploy-prev ]; then
+              echo "No hay commit previo registrado; no se hace rollback automático."
+              exit 0
+            fi
+            . /tmp/vcm-deploy-prev
+            echo "==> Rollback a $PREV_SHA"
+            git checkout --force "$PREV_SHA"
+            docker compose up -d --build --remove-orphans
+            docker compose ps
+            echo "==> Rollback aplicado. Revisar qué rompió el commit nuevo antes de reintentar."
+          REMOTE
+
+      - name: Limpiar clave SSH
+        if: always()
+        run: rm -f ~/.ssh/id_deploy

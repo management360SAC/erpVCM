@@ -1,7 +1,6 @@
 // src/pages/security/RoleNew.tsx
 import { useState } from "react";
 import {
-  Box,
   Button,
   Paper,
   Stack,

@@ -85,7 +85,7 @@ export default function KPIsTableros() {
         <>
           {/* Tarjetas KPI */}
           <Grid container spacing={2} sx={{ mb: 2 }}>
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <Card elevation={0} sx={{ border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <CardContent>
                   <Typography variant="body2" color="text.secondary">Leads (últ. 30 días)</Typography>
@@ -95,7 +95,7 @@ export default function KPIsTableros() {
               </Card>
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <Card elevation={0} sx={{ border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <CardContent>
                   <Typography variant="body2" color="text.secondary">Tasa de Conversión</Typography>
@@ -104,7 +104,7 @@ export default function KPIsTableros() {
               </Card>
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <Card elevation={0} sx={{ border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <CardContent>
                   <Typography variant="body2" color="text.secondary">Valor del Pipeline</Typography>
@@ -113,7 +113,7 @@ export default function KPIsTableros() {
               </Card>
             </Grid>
 
-            <Grid item xs={12} md={3}>
+            <Grid size={{ xs: 12, md: 3 }}>
               <Card elevation={0} sx={{ border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <CardContent>
                   <Typography variant="body2" color="text.secondary">MRR / Churn</Typography>
@@ -126,7 +126,7 @@ export default function KPIsTableros() {
 
           {/* Gráficos */}
           <Grid container spacing={2}>
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <Typography fontWeight={700} sx={{ mb: 1 }}>Leads por mes</Typography>
                 <ResponsiveContainer width="100%" height={280}>
@@ -142,7 +142,7 @@ export default function KPIsTableros() {
               </Paper>
             </Grid>
 
-            <Grid item xs={12} md={6}>
+            <Grid size={{ xs: 12, md: 6 }}>
               <Paper elevation={0} sx={{ p: 2, border: "1px solid #eef2f7", borderRadius: 3 }}>
                 <Typography fontWeight={700} sx={{ mb: 1 }}>Ingresos por mes</Typography>
                 <ResponsiveContainer width="100%" height={280}>

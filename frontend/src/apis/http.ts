@@ -1,6 +1,7 @@
 // src/apis/http.ts
 import axios, { AxiosHeaders } from "axios";
 import type { InternalAxiosRequestConfig } from "axios";
+import { clearSession, readSession } from "./session";
 
 // ============================================================
 // Cliente HTTP global
@@ -49,10 +50,7 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
   // 2) Adjuntar token si existe
   //    Usa accessToken o token (por compatibilidad)
-  const token =
-    (typeof window !== "undefined" &&
-      (localStorage.getItem("accessToken") || localStorage.getItem("token"))) ||
-    null;
+  const token = readSession("accessToken") || readSession("token");
 
   if (token && token !== "undefined") {
     headers.set("Authorization", `Bearer ${token}`);
@@ -72,15 +70,12 @@ let refreshPromise: Promise<string | null> | null = null;
 
 function clearSessionAndRedirect() {
   if (typeof window === "undefined") return;
-  localStorage.removeItem("accessToken");
-  localStorage.removeItem("refreshToken");
-  localStorage.removeItem("token");
-  localStorage.removeItem("username");
+  clearSession();
   window.location.href = "/login";
 }
 
 async function refreshAccessToken(): Promise<string | null> {
-  const refreshToken = localStorage.getItem("refreshToken");
+  const refreshToken = readSession("refreshToken");
   if (!refreshToken) return null;
 
   try {
@@ -89,8 +84,15 @@ async function refreshAccessToken(): Promise<string | null> {
       { refreshToken }
     );
     if (data?.accessToken) {
-      localStorage.setItem("accessToken", data.accessToken);
-      if (data.refreshToken) localStorage.setItem("refreshToken", data.refreshToken);
+      // Renovar en el mismo almacenamiento donde vive la sesión. Hoy el login
+      // siempre usa localStorage (ver el comentario en Login.tsx), pero esto
+      // queda correcto si en el futuro se honra "no recordar este dispositivo".
+      const store = sessionStorage.getItem("refreshToken") !== null
+        ? sessionStorage
+        : localStorage;
+      store.setItem("accessToken", data.accessToken);
+      store.setItem("token", data.accessToken); // alias heredado
+      if (data.refreshToken) store.setItem("refreshToken", data.refreshToken);
       return data.accessToken as string;
     }
     return null;

@@ -25,8 +25,9 @@ export async function createPaymentMultipart(payload: {
   return res.json();
 }
 
-export function paymentFileUrl(id: number) {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  // Si tu backend no exige token en /file puedes omitirlo
-  return `/api/billing/payments/${id}/file?auth=${encodeURIComponent(token || "")}`;
-}
+// Se eliminó `paymentFileUrl`: ponía el JWT en el query string
+// (`?auth=<token>`), donde queda en los logs de acceso de nginx, en el
+// historial del navegador y en cualquier proxy intermedio. Además no tenía
+// llamadores y el backend nunca leyó ese parámetro — JwtFilter sólo acepta el
+// header Authorization. Para descargar el archivo, usar `fetch` con el header,
+// como hace Pagos.tsx.

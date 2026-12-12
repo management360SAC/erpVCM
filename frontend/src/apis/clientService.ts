@@ -12,6 +12,10 @@ export interface ClientServiceDTO {
   active: boolean;       // backend
   isActive?: boolean;    // UI
   notes?: string;
+  // Datos del catálogo que el backend ya envía en ClientServiceDTO.java
+  // (los consume ClientServicesPanel para las columnas de modelo y precio base).
+  billingModel?: string;
+  basePrice?: number;
 }
 
 export async function getClientServices(
