@@ -2,7 +2,7 @@
  * API service – Módulo Reportes & Analítica
  * Reutiliza el cliente http (axios) que ya gestiona Authorization + X-Tenant-Id.
  */
-import { http } from "./http";
+import { http, authFetch, parseApiError, getErrorMessage } from "./http";
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -141,11 +141,10 @@ export async function getAuditoria(
  * Dispara descarga CSV directamente en el navegador.
  * key = "pagos" | "clientes" | "pipeline"
  */
-export function downloadCsv(
+export async function downloadCsv(
   key: string,
   params: DateRangeParams & { q?: string } = {}
 ) {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token") || "";
   const qs = new URLSearchParams();
   if (params.from)  qs.set("from", params.from);
   if (params.to)    qs.set("to",   params.to);
@@ -153,13 +152,17 @@ export function downloadCsv(
 
   const url = `/api/reportes/export/${key}?${qs.toString()}`;
   // Usamos fetch para poder enviar el token y forzar descarga
-  fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-    .then((r) => r.blob())
-    .then((blob) => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `reporte_${key}.csv`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    });
+  try {
+    const r = await authFetch(url);
+    if (!r.ok) throw new Error(await parseApiError(r));
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `reporte_${key}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) {
+    // Antes un fallo de descarga era silencioso; ahora se avisa sin romper la página.
+    window.alert(`No se pudo exportar el CSV: ${getErrorMessage(e)}`);
+  }
 }

@@ -27,6 +27,7 @@ import {
   getClients,
 } from "../../apis/client";
 import { sendQuoteEmail, sendQuickQuoteEmail, type Currency } from "../../apis/quotes";
+import { getAccessToken, getErrorMessage } from "../../apis/http";
 
 /** ------------------ Tipos locales ------------------ */
 type ClientForm = Partial<CreateClientRequest> & {
@@ -253,8 +254,7 @@ export default function CotizacionWizard({
   useEffect(() => {
     if (isQuick) return;
     document.title = "Nueva Cotización";
-    const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-    if (!token) nav("/login");
+    if (!getAccessToken()) nav("/login");
   }, [nav, isQuick]);
 
   // Cargar servicios
@@ -324,14 +324,17 @@ export default function CotizacionWizard({
 
   const handleCostChange = (id: number, value: string) => {
     const clean = Number(value.replace(/[^0-9.]/g, ""));
-    setServiceCosts((prev) => ({ ...prev, [id]: isNaN(clean) ? 0 : clean }));
+    setServiceCosts((prev) => ({ ...prev, [id]: Number.isFinite(clean) ? clean : 0 }));
   };
 
-  const subTotal = selectedServicesData.reduce(
-    (sum, s) => sum + (serviceCosts[s.id!] ?? s.basePrice ?? 0), 0
+  // Cálculo en céntimos enteros (sin floats); el backend recalcula igual.
+  const subTotalCents = selectedServicesData.reduce(
+    (sum, s) => sum + Math.round((Number(serviceCosts[s.id!] ?? s.basePrice ?? 0) || 0) * 100), 0
   );
-  const igv = subTotal * 0.18;
-  const total = subTotal + igv;
+  const igvCents = Math.round((subTotalCents * 18) / 100);
+  const subTotal = subTotalCents / 100;
+  const igv = igvCents / 100;
+  const total = (subTotalCents + igvCents) / 100;
 
   /* ---------- Validaciones SOLO de los campos visibles ---------- */
   const clientErrors = useMemo(() => {
@@ -396,9 +399,9 @@ export default function CotizacionWizard({
           phone: form.phone || "",
         } as CreateClientRequest);
         setClient(saved);
-      } catch (e: any) {
+      } catch (e: unknown) {
         setResultOk(false);
-        setResultMsg(e?.response?.data?.message || "No se pudo guardar el cliente (verifica RUC único).");
+        setResultMsg(getErrorMessage(e) || "No se pudo guardar el cliente (verifica RUC único).");
         setResultOpen(true);
         return;
       } finally {
@@ -479,10 +482,10 @@ export default function CotizacionWizard({
           : "Cotización enviada correctamente al correo."
       );
       setResultOpen(true);
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error(e);
       setResultOk(false);
-      setResultMsg(e?.response?.data?.message || "No se pudo enviar la cotización.");
+      setResultMsg(getErrorMessage(e) || "No se pudo enviar la cotización.");
       setResultOpen(true);
     } finally {
       setSending(false);

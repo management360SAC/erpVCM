@@ -57,7 +57,7 @@ export async function listContractedServices(params: {
 }) {
   const { orgId, status, q, page = 0, size = 10 } = params;
 
-  const qp: Record<string, any> = { orgId, page, size };
+  const qp: Record<string, string | number> = { orgId, page, size };
   if (status) qp.status = status;
   if (q && q.trim() !== "") qp.q = q.trim();
 

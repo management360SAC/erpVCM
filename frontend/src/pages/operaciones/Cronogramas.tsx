@@ -1,5 +1,5 @@
 // src/pages/cronogramas/Cronogramas.tsx
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Avatar,
@@ -48,6 +48,7 @@ import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 import CronogramaFormModal, { type ScheduleFormValue } from "./CronogramaFormModal";
 
 // ======= Tipos =======
@@ -82,17 +83,14 @@ async function listSchedules(params: {
   q?: string;
   status?: string;
 }) {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
   const qs = new URLSearchParams();
   qs.set("page", String(params.page ?? 0));
   qs.set("size", String(params.size ?? 10));
   if (params.q) qs.set("q", params.q);
   if (params.status && params.status !== "TODOS") qs.set("status", params.status);
 
-  const res = await fetch(`/api/schedules?${qs.toString()}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error(await res.text());
+  const res = await authFetch(`/api/schedules?${qs.toString()}`);
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
@@ -152,7 +150,9 @@ export default function Cronogramas() {
     return () => clearTimeout(t);
   }, [q]);
 
+  const fetchSeq = useRef(0);
   async function fetchData() {
+    const seq = ++fetchSeq.current;
     try {
       setLoading(true);
       setErrorMsg("");
@@ -162,22 +162,26 @@ export default function Cronogramas() {
         q: debouncedQ.trim() || undefined,
         status: status || undefined,
       });
+      if (seq !== fetchSeq.current) return;
       setRows(data.content || []);
       setTotalElements(data.totalElements || 0);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudieron cargar los cronogramas");
+    } catch (e: unknown) {
+      if (seq !== fetchSeq.current) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudieron cargar los cronogramas");
       setRows([]);
       setTotalElements(0);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     document.title = "Cronogramas";
-    const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-    if (!token) return;
+    if (!getAccessToken()) return;
     fetchData();
+    return () => {
+      fetchSeq.current++;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, rowsPerPage, debouncedQ, status]);
 
@@ -214,7 +218,7 @@ export default function Cronogramas() {
               <Typography color="text.primary">Cronogramas</Typography>
             </Breadcrumbs>
           </Box>
-          <Avatar src="/marca-secundaria.png" sx={{ width: 72, height: 72 }} />
+          <Avatar src="/marca-secundaria.png" alt="Marca VCM" sx={{ width: 72, height: 72 }} />
         </Stack>
       </Paper>
 
@@ -352,13 +356,14 @@ export default function Cronogramas() {
                   <TableCell align="center">
                     <Stack direction="row" spacing={0.5} justifyContent="center">
                       <Tooltip title="Ver detalle">
-                        <IconButton size="small" color="primary" onClick={() => setViewing(r)}>
+                        <IconButton size="small" color="primary" aria-label="Ver detalle" onClick={() => setViewing(r)}>
                           <VisibilityIcon fontSize="small" />
                         </IconButton>
                       </Tooltip>
                       <Tooltip title="Editar">
                         <IconButton
                           size="small"
+                          aria-label="Editar"
                           onClick={() => { setEditing(toFormValue(r)); setFormOpen(true); }}
                         >
                           <EditIcon fontSize="small" />

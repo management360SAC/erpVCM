@@ -36,6 +36,7 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import RefreshIcon from "@mui/icons-material/Refresh";
 
 import AppLayout from "../../layout/AppLayout";
+import { getAccessToken } from "../../apis/http";
 import {
   type ServiceResponse,
   getServices,
@@ -90,7 +91,7 @@ export default function ServicesList() {
     document.title = "Servicios";
     // Si usas token:
     const token =
-      localStorage.getItem("accessToken") || localStorage.getItem("token");
+      getAccessToken();
     if (!token) {
       nav("/login");
       return;

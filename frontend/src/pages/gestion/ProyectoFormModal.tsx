@@ -16,6 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import { getClients, type ClientResponse } from "../../apis/client";
+import { authFetch, getErrorMessage, parseApiError } from "../../apis/http";
 
 export type ProjectStatus = "PENDIENTE" | "EN_EJECUCION" | "PAUSADO" | "COMPLETADO" | "CANCELADO";
 
@@ -41,7 +42,6 @@ const STATUS_OPTIONS: { value: ProjectStatus; label: string }[] = [
 ];
 
 async function saveProject(value: ProjectFormValue): Promise<void> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
   const payload = {
     name: value.name.trim(),
     clientId: value.clientId ?? null,
@@ -54,14 +54,13 @@ async function saveProject(value: ProjectFormValue): Promise<void> {
   };
   const url = value.id ? `/api/projects/${value.id}` : `/api/projects`;
   const method = value.id ? "PUT" : "POST";
-  const res = await fetch(url, {
+  const res = await authFetch(url, {
     method,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error || "No se pudo guardar el proyecto.");
+    throw new Error((await parseApiError(res)) || "No se pudo guardar el proyecto.");
   }
 }
 
@@ -107,6 +106,8 @@ export default function ProyectoFormModal({ open, onClose, onSaved, initial }: P
         } else {
           setClient(null);
         }
+      } catch {
+        setClientsList([]);
       } finally {
         setLoadingClients(false);
       }
@@ -125,14 +126,18 @@ export default function ProyectoFormModal({ open, onClose, onSaved, initial }: P
       setErrorMsg("El nombre del proyecto es requerido.");
       return;
     }
+    if (value.budgetTotal != null && (!Number.isFinite(Number(value.budgetTotal)) || Number(value.budgetTotal) < 0)) {
+      setErrorMsg("El presupuesto debe ser un número válido mayor o igual a 0.");
+      return;
+    }
     try {
       setSaving(true);
       setErrorMsg("");
       await saveProject({ ...value, clientId: client?.id ?? null });
       onSaved();
       onClose();
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudo guardar el proyecto.");
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || "No se pudo guardar el proyecto.");
     } finally {
       setSaving(false);
     }

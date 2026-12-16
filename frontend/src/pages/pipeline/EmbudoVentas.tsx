@@ -1,5 +1,5 @@
 // src/pages/pipeline/EmbudoVentas.tsx
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Accordion,
   AccordionDetails,
@@ -19,6 +19,7 @@ import {
   InputAdornment,
   MenuItem,
   Pagination,
+  Snackbar,
   Paper,
   Stack,
   TextField,
@@ -26,6 +27,7 @@ import {
   Typography,
 } from "@mui/material";
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 
 import SearchIcon from "@mui/icons-material/Search";
 import RefreshIcon from "@mui/icons-material/Refresh";
@@ -83,25 +85,18 @@ const PEN = (v?: number|null) =>
   })}`;
 
 async function fetchBoard(): Promise<BoardResp> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/deals/board`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error(await res.text());
+  const res = await authFetch(`/api/deals/board`);
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
 async function updateDealStage(id: number, stage: Stage) {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/deals/${id}/stage`, {
+  const res = await authFetch(`/api/deals/${id}/stage`, {
     method: "PUT",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ stage }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
@@ -145,12 +140,12 @@ function DealCard({ deal, onOpen, onQuote }: { deal: Deal; onOpen: (d: Deal) => 
         </Stack>
         <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
           <Tooltip title="Cotización rápida (no se guarda en el historial)">
-            <IconButton size="small" onClick={() => onQuote(deal)}>
+            <IconButton size="small" aria-label="Cotización rápida" onClick={() => onQuote(deal)}>
               <RequestQuoteOutlinedIcon fontSize="small" />
             </IconButton>
           </Tooltip>
           <Tooltip title="Abrir oportunidad">
-            <IconButton size="small" onClick={() => onOpen(deal)}>
+            <IconButton size="small" aria-label="Abrir oportunidad" onClick={() => onOpen(deal)}>
               <LaunchOutlinedIcon fontSize="small" />
             </IconButton>
           </Tooltip>
@@ -278,6 +273,8 @@ export default function EmbudoVentas() {
   const [newDealOpen, setNewDealOpen] = useState(false);
   const [viewDeal, setViewDeal] = useState<Deal | null>(null);
   const [changingStage, setChangingStage] = useState(false);
+  const [stageError, setStageError] = useState("");
+  const loadSeq = useRef(0);
   const [expandedStages, setExpandedStages] = useState<Set<Stage>>(
     () => new Set(STAGES.map((s) => s.key))
   );
@@ -297,24 +294,29 @@ export default function EmbudoVentas() {
   }, [q]);
 
   async function load() {
+    const seq = ++loadSeq.current;
     try {
       setLoading(true);
       setErrorMsg("");
       const data = await fetchBoard();
+      if (seq !== loadSeq.current) return;
       setDeals(data.deals || []);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudo cargar el embudo");
+    } catch (e: unknown) {
+      if (seq !== loadSeq.current) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudo cargar el embudo");
       setDeals([]);
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     document.title = "Embudo de Ventas";
-    const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-    if (!token) return;
+    if (!getAccessToken()) return;
     load();
+    return () => {
+      loadSeq.current++;
+    };
   }, []);
 
   const filtered = useMemo(() => {
@@ -345,21 +347,23 @@ export default function EmbudoVentas() {
     return tot;
   }, [filtered]);
 
-  async function handleDrop(dealId: number, toStage: Stage) {
+  async function handleDrop(dealId: number, toStage: Stage): Promise<boolean> {
+    // Guardar la etapa previa ANTES del update optimista para poder revertir
+    const prevStage = deals.find((x) => x.id === dealId)?.stage;
+    if (!prevStage || prevStage === toStage) return false;
+    setStageError("");
     setDeals((prev) =>
       prev.map((d) => (d.id === dealId ? { ...d, stage: toStage } : d))
     ); // optimista
 
     try {
       await updateDealStage(dealId, toStage);
-    } catch (e) {
+      return true;
+    } catch (e: unknown) {
       // revertir si falla
-      setDeals((prev) => {
-        // carga original
-        const original = deals.find((x) => x.id === dealId);
-        return prev.map((d) => (d.id === dealId ? { ...d, stage: original?.stage || d.stage } : d));
-      });
-      alert("No se pudo actualizar la etapa.");
+      setDeals((prev) => prev.map((d) => (d.id === dealId ? { ...d, stage: prevStage } : d)));
+      setStageError(getErrorMessage(e) || "No se pudo actualizar la etapa.");
+      return false;
     }
   }
 
@@ -382,6 +386,7 @@ export default function EmbudoVentas() {
           </Box>
           <Avatar
             src="/marca-secundaria.png"
+            alt="Marca VCM"
             sx={{ width: { xs: 48, sm: 72 }, height: { xs: 48, sm: 72 }, flexShrink: 0 }}
           />
         </Stack>
@@ -417,6 +422,16 @@ export default function EmbudoVentas() {
 
       {/* Errores */}
       {errorMsg && <Alert severity="error" sx={{ mb: 2 }}>{errorMsg}</Alert>}
+      <Snackbar
+        open={!!stageError}
+        autoHideDuration={5000}
+        onClose={() => setStageError("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert severity="error" variant="filled" onClose={() => setStageError("")}>
+          {stageError}
+        </Alert>
+      </Snackbar>
 
       {/* Board (acordeón vertical, una etapa debajo de la otra) */}
       {loading ? (
@@ -506,9 +521,9 @@ export default function EmbudoVentas() {
                 const toStage = e.target.value as Stage;
                 if (!viewDeal || toStage === viewDeal.stage) return;
                 setChangingStage(true);
-                await handleDrop(viewDeal.id, toStage);
+                const ok = await handleDrop(viewDeal.id, toStage);
                 setChangingStage(false);
-                setViewDeal((d) => (d ? { ...d, stage: toStage } : d));
+                if (ok) setViewDeal((d) => (d ? { ...d, stage: toStage } : d));
               }}
               fullWidth
             >

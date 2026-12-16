@@ -16,7 +16,7 @@ export async function listContractedServices(params: {
 }) {
   const { orgId, status, q, page = 0, size = 10 } = params;
 
-  const qp: Record<string, any> = { orgId, page, size };
+  const qp: Record<string, string | number> = { orgId, page, size };
   if (status) qp.status = status;
   if (q && q.trim() !== "") qp.q = q.trim();
 
@@ -42,7 +42,7 @@ export async function updateExecutionStatus(
   status: ServiceStatus,
   endDate?: string
 ) {
-  const body: any = { status };
+  const body: { status: ServiceStatus; endDate?: string } = { status };
   if (endDate) body.endDate = endDate;
 
   const res = await http.patch<ContractedServiceDTO>(

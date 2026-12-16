@@ -1,15 +1,6 @@
 // src/apis/alertsApi.ts
-import axios from "axios";
-
-const api = axios.create({
-  baseURL: "/api",
-});
-
-api.interceptors.request.use((cfg) => {
-  const token = localStorage.getItem("token");
-  if (token) cfg.headers.Authorization = `Bearer ${token}`;
-  return cfg;
-});
+import { http as api } from "./http";
+import { readSession } from "./session";
 
 // ============================================================
 // INTERFACES
@@ -116,7 +107,7 @@ function preparePayload(payload: Partial<AlertItem>): Partial<AlertItem> {
 
   // 🔹 Asignar userId del usuario logueado si no viene
   if (typeof window !== "undefined" && (data.userId == null)) {
-    const raw = localStorage.getItem("userId");
+    const raw = readSession("userId");
     if (raw) {
       const n = Number(raw);
       if (!Number.isNaN(n)) {
@@ -139,15 +130,11 @@ function preparePayload(payload: Partial<AlertItem>): Partial<AlertItem> {
 export const listAlerts = async (
   params: ListAlertsParams = {}
 ): Promise<Page<AlertItem>> => {
-  try {
-    console.log("📡 API: Solicitando alertas con params:", params);
-
+  
     const response = await api.get<Page<AlertItem>>(
       "/alerts-reminders/alerts",
       { params }
     );
-
-    console.log("✅ API: Alertas recibidas:", response.data);
 
     // Normalizar los datos para asegurar compatibilidad en el front
     const normalized: Page<AlertItem> = {
@@ -164,10 +151,6 @@ export const listAlerts = async (
     };
 
     return normalized;
-  } catch (error) {
-    console.error("❌ API: Error obteniendo alertas:", error);
-    throw error;
-  }
 };
 
 /**
@@ -177,21 +160,14 @@ export const listAlerts = async (
 export const createAlert = async (
   payload: Partial<AlertItem>
 ): Promise<AlertItem> => {
-  try {
-    const body = preparePayload(payload);
-    console.log("📡 API: Creando alerta:", body);
+      const body = preparePayload(payload);
 
     const response = await api.post<AlertItem>(
       "/alerts-reminders/alerts",
       body
     );
 
-    console.log("✅ API: Alerta creada:", response.data);
     return response.data;
-  } catch (error) {
-    console.error("❌ API: Error creando alerta:", error);
-    throw error;
-  }
 };
 
 /**
@@ -202,21 +178,14 @@ export const updateAlert = async (
   id: number,
   payload: Partial<AlertItem>
 ): Promise<AlertItem> => {
-  try {
-    const body = preparePayload(payload);
-    console.log(`📡 API: Actualizando alerta ${id}:`, body);
+      const body = preparePayload(payload);
 
     const response = await api.put<AlertItem>(
       `/alerts-reminders/alerts/${id}`,
       body
     );
 
-    console.log("✅ API: Alerta actualizada:", response.data);
     return response.data;
-  } catch (error) {
-    console.error(`❌ API: Error actualizando alerta ${id}:`, error);
-    throw error;
-  }
 };
 
 /**
@@ -224,16 +193,9 @@ export const updateAlert = async (
  * Backend: PUT /api/alerts-reminders/alerts/{id}/read
  */
 export const markAlertRead = async (id: number): Promise<void> => {
-  try {
-    console.log(`📡 API: Marcando alerta ${id} como leída`);
-
+  
     await api.put(`/alerts-reminders/alerts/${id}/read`);
 
-    console.log(`✅ API: Alerta ${id} marcada como leída`);
-  } catch (error) {
-    console.error(`❌ API: Error marcando alerta ${id} como leída:`, error);
-    throw error;
-  }
 };
 
 /**
@@ -241,16 +203,9 @@ export const markAlertRead = async (id: number): Promise<void> => {
  * DELETE /api/alerts-reminders/alerts/{id}
  */
 export const deleteAlert = async (id: number): Promise<void> => {
-  try {
-    console.log(`📡 API: Eliminando alerta ${id}`);
-
+  
     await api.delete(`/alerts-reminders/alerts/${id}`);
 
-    console.log(`✅ API: Alerta ${id} eliminada`);
-  } catch (error) {
-    console.error(`❌ API: Error eliminando alerta ${id}:`, error);
-    throw error;
-  }
 };
 
 /**
@@ -258,9 +213,7 @@ export const deleteAlert = async (id: number): Promise<void> => {
  * (filtro adicional en el frontend)
  */
 export const getPendingAlerts = async (): Promise<AlertItem[]> => {
-  try {
-    console.log("📡 API: Obteniendo alertas pendientes");
-
+  
     const response = await listAlerts({
       activo: true,
       leido: false,
@@ -276,15 +229,7 @@ export const getPendingAlerts = async (): Promise<AlertItem[]> => {
       return nextExec <= now;
     });
 
-    console.log(
-      `✅ API: ${pending.length} alertas pendientes de ${response.content.length} totales`
-    );
-
     return pending;
-  } catch (error) {
-    console.error("❌ API: Error obteniendo alertas pendientes:", error);
-    throw error;
-  }
 };
 
 /**
@@ -293,15 +238,10 @@ export const getPendingAlerts = async (): Promise<AlertItem[]> => {
  */
 export const executeAlert = async (id: number): Promise<void> => {
   try {
-    console.log(`📡 API: Ejecutando alerta ${id}`);
 
     await api.post(`/alerts-reminders/alerts/${id}/execute`);
 
-    console.log(`✅ API: Alerta ${id} ejecutada`);
-  } catch (error) {
-    console.warn(
-      `⚠️ API: Endpoint /execute no disponible, usando /read como fallback`
-    );
+  } catch {
     await markAlertRead(id);
   }
 };

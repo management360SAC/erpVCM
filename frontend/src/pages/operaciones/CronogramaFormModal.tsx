@@ -18,6 +18,7 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import { authFetch, getErrorMessage, parseApiError } from "../../apis/http";
 
 export type ScheduleStatus = "PENDIENTE" | "EN_EJECUCION" | "RETRASADO" | "COMPLETADO" | "CANCELADO";
 
@@ -54,17 +55,13 @@ const EMPTY: ScheduleFormValue = {
 };
 
 async function fetchProjects(): Promise<ProjectOption[]> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/projects?page=0&size=200`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const res = await authFetch(`/api/projects?page=0&size=200`);
   if (!res.ok) return [];
-  const data = await res.json();
-  return (data.content || []).map((p: any) => ({ id: p.id, name: p.name, code: p.code }));
+  const data: { content?: ProjectOption[] } = await res.json().catch(() => ({}));
+  return (data.content || []).map((p) => ({ id: p.id, name: p.name, code: p.code }));
 }
 
 async function saveSchedule(value: ScheduleFormValue): Promise<void> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
   const payload = {
     projectId: value.projectId,
     ownerName: value.ownerName || null,
@@ -77,14 +74,13 @@ async function saveSchedule(value: ScheduleFormValue): Promise<void> {
   };
   const url = value.id ? `/api/schedules/${value.id}` : `/api/schedules`;
   const method = value.id ? "PUT" : "POST";
-  const res = await fetch(url, {
+  const res = await authFetch(url, {
     method,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error || "No se pudo guardar el cronograma.");
+    throw new Error((await parseApiError(res)) || "No se pudo guardar el cronograma.");
   }
 }
 
@@ -121,6 +117,8 @@ export default function CronogramaFormModal({ open, onClose, onSaved, initial }:
         } else {
           setProject(null);
         }
+      } catch {
+        setProjects([]);
       } finally {
         setLoadingProjects(false);
       }
@@ -156,14 +154,18 @@ export default function CronogramaFormModal({ open, onClose, onSaved, initial }:
       setErrorMsg("Selecciona el proyecto al que pertenece este cronograma.");
       return;
     }
+    if (value.startDate && value.endDate && value.endDate < value.startDate) {
+      setErrorMsg("La fecha de fin no puede ser anterior a la fecha de inicio.");
+      return;
+    }
     try {
       setSaving(true);
       setErrorMsg("");
       await saveSchedule({ ...value, projectId: project.id });
       onSaved();
       onClose();
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudo guardar el cronograma.");
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || "No se pudo guardar el cronograma.");
     } finally {
       setSaving(false);
     }
@@ -256,7 +258,7 @@ export default function CronogramaFormModal({ open, onClose, onSaved, initial }:
                   }
                   fullWidth
                 />
-                <IconButton size="small" onClick={() => removeTask(idx)}>
+                <IconButton size="small" aria-label="Quitar tarea" onClick={() => removeTask(idx)}>
                   <DeleteOutlineIcon fontSize="small" />
                 </IconButton>
               </Stack>

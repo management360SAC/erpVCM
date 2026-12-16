@@ -35,6 +35,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import AddIcon from "@mui/icons-material/Add";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 import {
   AreaChart,
   Area,
@@ -89,11 +90,8 @@ const MONTHS_ES = [
 const currentYear = new Date().getFullYear();
 
 async function fetchProjections(h: number): Promise<ProjResp> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const r = await fetch(`/api/analytics/projections?horizon=${h}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!r.ok) throw new Error(await r.text());
+  const r = await authFetch(`/api/analytics/projections?horizon=${h}`);
+  if (!r.ok) throw new Error(await parseApiError(r));
   return r.json();
 }
 
@@ -124,45 +122,56 @@ export default function Proyecciones() {
     [rows, page, rowsPerPage]
   );
 
-  async function loadProjections(h: number) {
+  // Los loaders reciben `isStale()` para descartar respuestas obsoletas (cambio rápido de horizonte/año o desmontaje)
+  async function loadProjections(h: number, isStale: () => boolean = () => false) {
     try {
       setLoading(true);
       setErrorMsg("");
       const d = await fetchProjections(h);
+      if (isStale()) return;
       setData(d);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudieron cargar las proyecciones");
+    } catch (e: unknown) {
+      if (isStale()) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudieron cargar las proyecciones");
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }
 
-  async function loadManuals(year: number) {
+  async function loadManuals(year: number, isStale: () => boolean = () => false) {
     try {
       setLoadingManual(true);
       const data = await getManualProjections(year);
+      if (isStale()) return;
       setManuals(data);
-    } catch {
-      // noop
+    } catch (e: unknown) {
+      if (isStale()) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudieron cargar las metas manuales");
     } finally {
-      setLoadingManual(false);
+      if (!isStale()) setLoadingManual(false);
     }
   }
 
   useEffect(() => {
     document.title = "Proyecciones";
-    const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-    if (!token) return;
-    loadProjections(horizon);
-    loadManuals(manualYear);
   }, []);
 
   useEffect(() => {
-    loadProjections(horizon);
+    if (!getAccessToken()) return;
+    let cancelled = false;
+    loadProjections(horizon, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [horizon]);
 
   useEffect(() => {
-    loadManuals(manualYear);
+    if (!getAccessToken()) return;
+    let cancelled = false;
+    loadManuals(manualYear, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [manualYear]);
 
   function openAddDialog(month: number | null = null) {
@@ -174,11 +183,12 @@ export default function Proyecciones() {
   }
 
   async function handleSaveProjection() {
-    const amount = parseFloat(dlgAmount);
-    if (!amount || amount <= 0) {
-      setDlgError("El monto debe ser mayor a 0.");
+    const parsed = Number(dlgAmount.replace(",", "."));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setDlgError("El monto debe ser un número mayor a 0.");
       return;
     }
+    const amount = Math.round(parsed * 100) / 100;
     try {
       setDlgSaving(true);
       setDlgError("");
@@ -186,8 +196,8 @@ export default function Proyecciones() {
       setDlgOpen(false);
       await loadManuals(manualYear);
       await loadProjections(horizon);
-    } catch (e: any) {
-      setDlgError(e?.message || "No se pudo guardar la proyección.");
+    } catch (e: unknown) {
+      setDlgError(getErrorMessage(e) || "No se pudo guardar la proyección.");
     } finally {
       setDlgSaving(false);
     }
@@ -195,9 +205,13 @@ export default function Proyecciones() {
 
   async function handleDelete(id: number) {
     if (!window.confirm("¿Eliminar esta proyección manual?")) return;
-    await deleteManualProjection(id);
-    await loadManuals(manualYear);
-    await loadProjections(horizon);
+    try {
+      await deleteManualProjection(id);
+      await loadManuals(manualYear);
+      await loadProjections(horizon);
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || "No se pudo eliminar la proyección.");
+    }
   }
 
   const monthOptions = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -214,7 +228,7 @@ export default function Proyecciones() {
               <Typography color="text.primary">Proyecciones</Typography>
             </Breadcrumbs>
           </Box>
-          <Avatar src="/marca-secundaria.png" sx={{ width: 72, height: 72 }} />
+          <Avatar src="/marca-secundaria.png" alt="Marca VCM" sx={{ width: 72, height: 72 }} />
         </Stack>
       </Paper>
 
@@ -272,6 +286,7 @@ export default function Proyecciones() {
                       <IconButton
                         size="small"
                         color="error"
+                        aria-label="Eliminar meta mensual"
                         onClick={e => { e.stopPropagation(); handleDelete(existing.id); }}
                       >
                         <DeleteIcon sx={{ fontSize: 14 }} />
@@ -310,6 +325,7 @@ export default function Proyecciones() {
                       <IconButton
                         size="small"
                         color="error"
+                        aria-label="Eliminar meta anual"
                         onClick={e => { e.stopPropagation(); handleDelete(annual.id); }}
                       >
                         <DeleteIcon sx={{ fontSize: 14 }} />

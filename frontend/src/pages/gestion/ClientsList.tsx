@@ -36,6 +36,7 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 
 import AppLayout from "../../layout/AppLayout";
+import { getAccessToken } from "../../apis/http";
 import {
   getClients,
   deleteClient,
@@ -117,7 +118,7 @@ export default function ClientsList() {
   useEffect(() => {
     document.title = "Clientes";
     const token =
-      localStorage.getItem("accessToken") || localStorage.getItem("token");
+      getAccessToken();
     if (!token) {
       nav("/login");
       return;

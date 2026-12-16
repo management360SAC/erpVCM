@@ -15,6 +15,7 @@ import {
 } from "@mui/material";
 import axios from "axios";
 import StarIcon from "@mui/icons-material/Star";
+import { getErrorMessage } from "../apis/http";
 
 type InviteInfo = {
   token: string;
@@ -157,10 +158,10 @@ export default function NpsFormPage() {
     let cancelled = false;
     (async () => {
       try {
-        const { data } = await api.get<InviteInfo>(`/nps/public/invite/${token}`);
+        const { data } = await api.get<InviteInfo>(`/nps/public/invite/${encodeURIComponent(token)}`);
         if (!cancelled) setInfo(data);
-      } catch (e: any) {
-        if (!cancelled) setErr(e?.response?.data?.message || "Invitación inválida o vencida.");
+      } catch (e: unknown) {
+        if (!cancelled) setErr(axios.isAxiosError(e) && e.response?.status === 404 ? "Invitación inválida o vencida." : getErrorMessage(e));
       }
     })();
     return () => { cancelled = true; };
@@ -172,14 +173,16 @@ export default function NpsFormPage() {
   const allAnswered = QUESTIONS.every((q) => (answers[q.key] ?? 0) > 0);
 
   const submit = async () => {
-    if (!token || !allAnswered) return;
+    // Evita doble envío (doble clic / Enter repetido)
+    if (!token || !allAnswered || status === "loading" || status === "done") return;
     try {
       setStatus("loading");
-      await api.post("/nps/public/answer", { token, ...answers, comment });
+      setErr(null);
+      await api.post("/nps/public/answer", { token, ...answers, comment: comment.trim().slice(0, 1000) });
       setStatus("done");
-    } catch (e: any) {
+    } catch (e: unknown) {
       setStatus("error");
-      setErr(e?.response?.data?.message || "No se pudo registrar tu respuesta.");
+      setErr(getErrorMessage(e) || "No se pudo registrar tu respuesta.");
     }
   };
 
@@ -296,6 +299,8 @@ export default function NpsFormPage() {
               rows={3}
               value={comment}
               onChange={(e) => setComment(e.target.value)}
+              inputProps={{ maxLength: 1000 }}
+              helperText={`${comment.length}/1000`}
               disabled={status === "loading"}
               fullWidth
               sx={{

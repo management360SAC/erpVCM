@@ -6,6 +6,7 @@ import {
   Grid, TextField, MenuItem, Button, Chip, CircularProgress
 } from '@mui/material'
 import AppLayout from '../../layout/AppLayout'
+import { getAccessToken } from '../../apis/http'
 import { getUserById, updateUser, type UserResponse } from '../../apis/user'
 import ResultDialog from '../../components/ResultDialog'
 
@@ -33,7 +34,7 @@ export default function UserEdit() {
   const [dlgVariant, setDlgVariant] = useState<'success' | 'error'>('success')
 
   const token = useMemo(
-    () => localStorage.getItem('accessToken') || localStorage.getItem('token'),
+    () => getAccessToken(),
     []
   )
 

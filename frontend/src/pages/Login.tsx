@@ -2,8 +2,11 @@
 import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import axios from "axios";
 import { login } from "../apis/auth";
-import { getUsers, type UserResponse } from "../apis/user";
+import { getUserById, type UserResponse } from "../apis/user";
+import { clearSession } from "../apis/session";
+import { getRoleFromToken, normalizeRole } from "../utils/jwt";
 
 // MUI
 import {
@@ -20,6 +23,17 @@ import {
 } from "@mui/material";
 import { Visibility, VisibilityOff } from "@mui/icons-material";
 
+/** Mensaje claro según el fallo del login (el interceptor no reintenta ni redirige en /auth/login). */
+function loginErrorMessage(err: unknown): string {
+  if (axios.isAxiosError(err)) {
+    const status = err.response?.status;
+    if (!err.response) return "No se pudo conectar con el servidor. Revisa tu conexión.";
+    if (status === 401 || status === 403) return "Usuario o contraseña inválidos";
+    if (status === 429) return "Demasiados intentos. Espera unos minutos antes de volver a intentar.";
+  }
+  return "No se pudo iniciar sesión. Intenta de nuevo en unos momentos.";
+}
+
 export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -34,41 +48,13 @@ export default function LoginPage() {
     document.title = "Login";
   }, []);
 
-  // Toda la sesión va a localStorage, incluso con "recordar" desmarcado.
-  //
-  // La casilla no puede honrarse todavía: unas 50 lecturas repartidas en ~25
-  // archivos hacen `localStorage.getItem("accessToken")` directo en vez de usar
-  // el cliente `http`, así que mandar los tokens a sessionStorage dejaría esas
-  // pantallas sin autenticar. Antes de esto el resultado era peor —  auth.ts
-  // escribía en localStorage de todos modos, así que la casilla no hacía nada
-  // pero igual duplicaba la sesión en los dos almacenamientos.
-  //
-  // Para que "no recordar" funcione de verdad hay que pasar esas lecturas por
-  // `readSession` (de apis/session.ts) primero.
-  const store = localStorage;
-
-  const persistAuth = (profile?: Partial<UserResponse>) => {
-    store.setItem("username", (profile?.username ?? username).trim());
-    store.setItem("userFullName", profile?.name ?? profile?.username ?? username);
-    store.setItem("email", profile?.email ?? "");
-    store.setItem("celular", profile?.celular ?? "");
-    // El backend expone el rol como `role` (no `rol`). Leer `rol` dejaba esto
-    // siempre en undefined y guardaba "ADMIN" para cualquier usuario.
-    store.setItem("rol", profile?.role ?? "");
-    if (remember) localStorage.setItem("remember", "1");
-  };
-
-  const fetchAndPersistProfile = async () => {
-    try {
-      const users = await getUsers();
-      const me = users.find(
-        (u) => (u.username ?? "").toLowerCase() === username.toLowerCase()
-      );
-      if (me) persistAuth(me);
-      else persistAuth();
-    } catch {
-      persistAuth();
-    }
+  const persistProfile = (store: Storage, profile: Partial<UserResponse>, tokenRole: string) => {
+    store.setItem("username", (profile.username ?? username).trim());
+    store.setItem("userFullName", profile.name ?? profile.username ?? username);
+    store.setItem("email", profile.email ?? "");
+    store.setItem("celular", profile.celular ?? "");
+    // Rol real: primero el claim del JWT (si el backend lo incluye); si no, el del perfil.
+    store.setItem("rol", normalizeRole(tokenRole || profile.role));
   };
 
   const onSubmit = async (e: FormEvent) => {
@@ -78,16 +64,30 @@ export default function LoginPage() {
 
     try {
       const { accessToken, refreshToken, userId } = await login(username.trim(), password);
-      // Toda la sesión va al mismo almacenamiento: localStorage si el usuario
-      // marcó "recordar este dispositivo", sessionStorage si no.
+
+      // "Recordar este dispositivo": localStorage (persiste) o sessionStorage (se borra al cerrar
+      // la pestaña). Se limpia antes cualquier sesión previa para no dejar restos en el otro.
+      clearSession();
+      const store: Storage = remember ? localStorage : sessionStorage;
       store.setItem("accessToken", accessToken);
       store.setItem("token", accessToken); // alias heredado que leen rutas viejas
       if (refreshToken) store.setItem("refreshToken", refreshToken);
       store.setItem("userId", String(userId));
-      await fetchAndPersistProfile();
+      if (remember) store.setItem("remember", "1");
+
+      // Perfil: se pide solo MI usuario (no la lista completa). Si el backend no deja
+      // leerlo (403 para roles sin users:read), la sesión sigue con lo que trae el token.
+      const tokenRole = getRoleFromToken(accessToken);
+      let profile: Partial<UserResponse> = {};
+      try {
+        profile = await getUserById(userId);
+      } catch {
+        /* sin perfil: se usa el nombre de usuario tecleado */
+      }
+      persistProfile(store, profile, tokenRole);
       navigate("/dashboard", { replace: true });
-    } catch {
-      setError("Usuario o contraseña inválidos");
+    } catch (err) {
+      setError(loginErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -127,11 +127,6 @@ export default function LoginPage() {
             // pero el alt text sigue siendo "GRUPO VCM"
             src="/images/grupo-vcm.png" 
             alt="GRUPO VCM"
-            onError={() => {
-              // Opcional: Si /vcm-logo.svg falla, podrías ocultarla
-              // (e.target as HTMLImageElement).style.display = "none";
-              // Opcional: o no hacer nada si el svg es importante
-            }}
             style={{
               width: "100%",
               maxWidth: 180, // Reducido para mejor apariencia
@@ -192,6 +187,7 @@ export default function LoginPage() {
                 required
                 InputLabelProps={{ shrink: true }}
                 autoFocus
+                autoComplete="username"
               />
 
               {/* Contraseña */}
@@ -204,6 +200,7 @@ export default function LoginPage() {
                 onChange={(e) => setPassword(e.target.value)}
                 margin="normal"
                 required
+                autoComplete="current-password"
                 InputLabelProps={{ shrink: true }}
                 InputProps={{
                   endAdornment: (
@@ -214,7 +211,7 @@ export default function LoginPage() {
                           setShowPassword((v) => !v);
                         }}
                         edge="end"
-                        aria-label="mostrar/ocultar contraseña"
+                        aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
                       >
                         {showPassword ? <VisibilityOff /> : <Visibility />}
                       </IconButton>
@@ -240,7 +237,7 @@ export default function LoginPage() {
 
               {/* Error */}
               {error && (
-                <Typography color="error" variant="body2" sx={{ mt: 1 }}>
+                <Typography color="error" variant="body2" sx={{ mt: 1 }} role="alert">
                   {error}
                 </Typography>
               )}

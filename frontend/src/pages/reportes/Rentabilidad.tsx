@@ -6,6 +6,7 @@ import {
   TextField, Typography, CircularProgress
 } from "@mui/material";
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 
 type Row = {
   id: number;
@@ -23,15 +24,13 @@ type ProfitResp = { rows: Row[]; totalRev: number; totalCost: number; totalMargi
 
 const PEN = (v: number) => `S/ ${Number(v || 0).toLocaleString("es-PE",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
 const PCT = (v: number) => `${(Number(v||0)*100).toFixed(1)}%`;
-const msg = async (r: Response) => { try{const j=await r.json();return j?.message || r.statusText;}catch{return r.statusText;} };
 
 async function fetchProfit(params: { q?: string; status?: string }) : Promise<ProfitResp> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
   const qs = new URLSearchParams();
   if (params.q) qs.set("q", params.q);
   if (params.status && params.status !== "TODOS") qs.set("status", params.status);
-  const r = await fetch(`/api/analytics/profitability?${qs.toString()}`, { headers: { Authorization: `Bearer ${token}` } });
-  if (!r.ok) throw new Error(await msg(r));
+  const r = await authFetch(`/api/analytics/profitability?${qs.toString()}`);
+  if (!r.ok) throw new Error(await parseApiError(r));
   return r.json();
 }
 
@@ -56,27 +55,31 @@ export default function Rentabilidad() {
     return ()=>clearTimeout(t);
   }, [q]);
 
-  async function load() {
+  async function load(isStale: () => boolean = () => false) {
     try {
       setLoading(true);
       setErrorMsg("");
       const d = await fetchProfit({ q: debouncedQ.trim() || undefined, status });
+      if (isStale()) return;
       setRows(d.rows || []);
-      setTotRev(d.totalRev || 0);
-      setTotCost(d.totalCost || 0);
-      setTotMargin(d.totalMargin || 0);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudo cargar rentabilidad");
+      setTotRev(Number(d.totalRev) || 0);
+      setTotCost(Number(d.totalCost) || 0);
+      setTotMargin(Number(d.totalMargin) || 0);
+    } catch (e: unknown) {
+      if (isStale()) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudo cargar rentabilidad");
       setRows([]); setTotRev(0); setTotCost(0); setTotMargin(0);
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }
 
   useEffect(() => {
     document.title = "Rentabilidad";
-    if (!localStorage.getItem("accessToken") && !localStorage.getItem("token")) return;
-    load();
+    if (!getAccessToken()) return;
+    let cancelled = false;
+    load(() => cancelled);
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedQ, status]);
 
@@ -98,7 +101,7 @@ export default function Rentabilidad() {
               <Typography color="text.primary">Rentabilidad</Typography>
             </Breadcrumbs>
           </Box>
-          <Avatar src="/marca-secundaria.png" sx={{ width: 72, height: 72 }} />
+          <Avatar src="/marca-secundaria.png" alt="Marca VCM" sx={{ width: 72, height: 72 }} />
         </Stack>
       </Paper>
 
@@ -124,7 +127,7 @@ export default function Rentabilidad() {
         </FormControl>
 
         <Box sx={{ flex: 1 }} />
-        <Button variant="outlined" onClick={load} disabled={loading}>
+        <Button variant="outlined" onClick={() => load()} disabled={loading}>
           {loading ? "Actualizando..." : "Actualizar"}
         </Button>
       </Stack>

@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, type KeyboardEvent } from "react";
 import { sanitizeHtml } from "../../utils/sanitizeHtml";
 import {
   Alert, Avatar, Box, Button, Chip, CircularProgress,
+  Dialog, DialogActions, DialogContent, DialogTitle,
   IconButton, Paper, Tab, Tabs, TextField, Tooltip, Typography,
 } from "@mui/material";
 import SendRoundedIcon        from "@mui/icons-material/SendRounded";
@@ -21,6 +22,7 @@ import DownloadIcon           from "@mui/icons-material/Download";
 import SendIcon               from "@mui/icons-material/Send";
 
 import AppLayout from "../../layout/AppLayout";
+import { getErrorMessage } from "../../apis/http";
 import {
   sendAiMessage, generateAiImage, sendAiEmail,
   type AiContextType,
@@ -83,6 +85,16 @@ interface EmailDraft { to: string; subject: string; htmlBody: string; }
 
 function uid() { return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`; }
 
+// toDataURL lanza SecurityError si el canvas quedó "contaminado" (imagen cross-origin sin CORS):
+// en ese caso se devuelve la imagen original sin logo.
+function safeToDataUrl(canvas: HTMLCanvasElement, fallback: string): string {
+  try {
+    return canvas.toDataURL("image/png");
+  } catch {
+    return fallback;
+  }
+}
+
 // Superpone el logo VCM sobre la franja superior de la infografía usando Canvas
 function addLogoToImage(imageDataUrl: string): Promise<string> {
   return new Promise((resolve) => {
@@ -119,23 +131,42 @@ function addLogoToImage(imageDataUrl: string): Promise<string> {
         const x = (img.width - logoW) / 2;
         const y = (stripH - logoH) / 2;
         ctx.drawImage(logo, x, y, logoW, logoH);
-        resolve(canvas.toDataURL("image/png"));
+        resolve(safeToDataUrl(canvas, imageDataUrl));
       };
-      logo.onerror = () => resolve(canvas.toDataURL("image/png"));
+      logo.onerror = () => resolve(safeToDataUrl(canvas, imageDataUrl));
       logo.src = "/images/logo_sinFondo.png";
     };
     img.onerror = () => resolve(imageDataUrl);
+    img.crossOrigin = "anonymous";
     img.src = imageDataUrl;
   });
+}
+
+const DRAFT_EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const MAX_DRAFT_SUBJECT = 200;
+const MAX_DRAFT_BODY = 20000;
+
+// Valida el borrador devuelto por la IA (JSON no confiable). Devuelve null si es inválido.
+function validateDraft(raw: unknown): EmailDraft | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.subject !== "string" || typeof r.htmlBody !== "string") return null;
+  const subject = r.subject.trim();
+  if (!subject || subject.length > MAX_DRAFT_SUBJECT) return null;
+  if (!r.htmlBody.trim() || r.htmlBody.length > MAX_DRAFT_BODY) return null;
+  const to = typeof r.to === "string" ? r.to.trim() : "";
+  // Un destinatario inválido se descarta (queda vacío y el envío se bloquea)
+  return { to: DRAFT_EMAIL_RE.test(to) && to.length <= 254 ? to : "", subject, htmlBody: r.htmlBody };
 }
 
 // Parsea <<EMAIL_DRAFT>>...<<END_EMAIL_DRAFT>> del reply
 function parseEmailDraft(text: string): { clean: string; draft: EmailDraft | null } {
   const match = text.match(/<<EMAIL_DRAFT>>\s*([\s\S]*?)\s*<<END_EMAIL_DRAFT>>/);
   if (!match) return { clean: text, draft: null };
+  const clean = text.replace(/<<EMAIL_DRAFT>>[\s\S]*?<<END_EMAIL_DRAFT>>/, "").trim();
   try {
-    const draft: EmailDraft = JSON.parse(match[1]);
-    const clean = text.replace(/<<EMAIL_DRAFT>>[\s\S]*?<<END_EMAIL_DRAFT>>/, "").trim();
+    const draft = validateDraft(JSON.parse(match[1]));
+    if (!draft) return { clean: clean || text, draft: null };
     return { clean: clean || "He preparado el siguiente borrador de email:", draft };
   } catch {
     return { clean: text, draft: null };
@@ -233,6 +264,7 @@ export default function AsistenteIA() {
   // Email sending
   const [sendingEmail, setSendingEmail] = useState(false);
   const [emailSent, setEmailSent]       = useState<string | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<EmailDraft | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, loading]);
@@ -258,15 +290,25 @@ export default function AsistenteIA() {
   };
 
   // ── Email desde draft ─────────────────────────────────────────────────────
-  const handleSendEmail = async (draft: EmailDraft) => {
-    if (!draft.to) { setError("El borrador no tiene destinatario. Especifica el email en tu mensaje."); return; }
+  // Paso 1: abrir diálogo de confirmación (destinatario destacado)
+  const handleSendEmail = (draft: EmailDraft) => {
+    if (!draft.to) { setError("El borrador no tiene un destinatario válido. Especifica el email en tu mensaje."); return; }
+    setPendingDraft(draft);
+  };
+
+  // Paso 2: envío confirmado (el HTML se sanea también al enviar, no solo en la vista previa)
+  const confirmSendEmail = async () => {
+    const draft = pendingDraft;
+    if (!draft || sendingEmail) return;
     setSendingEmail(true);
     try {
-      await sendAiEmail(draft.to, draft.subject, draft.htmlBody);
+      await sendAiEmail(draft.to, draft.subject, sanitizeHtml(draft.htmlBody));
       setEmailSent(`Correo enviado a ${draft.to}`);
       setTimeout(() => setEmailSent(null), 4000);
-    } catch {
-      setError("Error al enviar el correo. Verifica la configuración de email.");
+      setPendingDraft(null);
+    } catch (e: unknown) {
+      setPendingDraft(null);
+      setError(getErrorMessage(e) || "Error al enviar el correo. Verifica la configuración de email.");
     } finally {
       setSendingEmail(false);
     }
@@ -281,8 +323,8 @@ export default function AsistenteIA() {
       const res = await generateAiImage(prompt);
       const withLogo = await addLogoToImage(res.imageUrl);
       setImgUrl(withLogo);
-    } catch (e: any) {
-      setImgError(e?.response?.data?.error ?? "Error al generar la imagen. Intenta de nuevo.");
+    } catch (e: unknown) {
+      setImgError(getErrorMessage(e) || "Error al generar la imagen. Intenta de nuevo.");
     } finally {
       setImgLoading(false);
     }
@@ -439,7 +481,7 @@ export default function AsistenteIA() {
                 )}
                 <Tooltip title={loading ? "Esperando respuesta…" : "Enviar (Enter)"}>
                   <span>
-                    <IconButton size="small" onClick={() => dispatch(input)}
+                    <IconButton size="small" aria-label="Enviar mensaje" onClick={() => dispatch(input)}
                       disabled={loading || !input.trim()}
                       sx={{ bgcolor: ORANGE, color: "#fff", width: 36, height: 36, borderRadius: 1.5,
                         "&:hover": { bgcolor: ORANGE_DARK },
@@ -541,6 +583,24 @@ export default function AsistenteIA() {
           </Box>
         )}
       </Box>
+
+      <Dialog open={!!pendingDraft} onClose={() => !sendingEmail && setPendingDraft(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Confirmar envío de correo</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">Se enviará un correo real a:</Typography>
+          <Typography variant="h6" fontWeight={800} sx={{ color: ORANGE_DARK, wordBreak: "break-all", my: 0.5 }}>
+            {pendingDraft?.to}
+          </Typography>
+          <Typography variant="body2"><b>Asunto:</b> {pendingDraft?.subject}</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingDraft(null)} disabled={sendingEmail}>Cancelar</Button>
+          <Button variant="contained" onClick={confirmSendEmail} disabled={sendingEmail}
+            sx={{ bgcolor: ORANGE, "&:hover": { bgcolor: ORANGE_DARK } }}>
+            {sendingEmail ? "Enviando…" : "Enviar correo"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </AppLayout>
   );
 }

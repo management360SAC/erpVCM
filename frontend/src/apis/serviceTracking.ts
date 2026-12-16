@@ -22,9 +22,9 @@ export type ServiceTrackingSummary = {
 };
 
 // 🔹 Función auxiliar opcional para limpiar undefined/null
-const clean = <T extends Record<string, any>>(obj: T) =>
+const clean = <T extends Record<string, unknown>>(obj: T) =>
   Object.fromEntries(
-    Object.entries(obj).filter(([_, v]) => v !== undefined && v !== null)
+    Object.entries(obj).filter(([, v]) => v !== undefined && v !== null)
   ) as T;
 
 // 🔸 Cambiamos GET → POST, enviando body JSON { withinDays }

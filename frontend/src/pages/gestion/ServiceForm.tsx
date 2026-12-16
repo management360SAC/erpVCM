@@ -17,6 +17,7 @@ import {
   CircularProgress,
 } from "@mui/material";
 import AppLayout from "../../layout/AppLayout";
+import { getAccessToken } from "../../apis/http";
 import {
   type BillingModel,
   type ServiceResponse,
@@ -47,7 +48,7 @@ export default function ServiceForm() {
     document.title = mode === "new" ? "Nuevo Servicio" : "Editar Servicio";
 
     const token =
-      localStorage.getItem("accessToken") || localStorage.getItem("token");
+      getAccessToken();
     if (!token) {
       nav("/login");
       return;

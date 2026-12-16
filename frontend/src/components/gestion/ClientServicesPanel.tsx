@@ -38,8 +38,7 @@ export default function ClientServicesPanel({ clientId }: { clientId: number }) 
       setLoading(true);
       const data = await getClientServices(clientId, onlyActive);
       setRows(data);
-    } catch (e: any) {
-      console.error(e);
+    } catch {
       setErr("No se pudo cargar servicios del cliente.");
       setRows([]);
     } finally {
@@ -57,8 +56,7 @@ export default function ClientServicesPanel({ clientId }: { clientId: number }) 
       setSelServiceId("");
       setPrice("");
       setOpen(true);
-    } catch (e) {
-      console.error(e);
+    } catch {
       setErr("No se pudo cargar el catálogo de servicios.");
     }
   };
@@ -78,8 +76,7 @@ export default function ClientServicesPanel({ clientId }: { clientId: number }) 
       );
       setOpen(false);
       load();
-    } catch (e) {
-      console.error(e);
+    } catch {
       setErr("No se pudo agregar el servicio al cliente.");
     }
   };
@@ -91,8 +88,7 @@ export default function ClientServicesPanel({ clientId }: { clientId: number }) 
       // normalización que usamos en el front al leer la respuesta).
       await updateClientService(r.id!, { active: !r.isActive } as Partial<ClientServiceDTO> & { active: boolean });
       load();
-    } catch (e) {
-      console.error(e);
+    } catch {
       setErr("No se pudo cambiar el estado del servicio.");
     }
   };
@@ -102,8 +98,7 @@ export default function ClientServicesPanel({ clientId }: { clientId: number }) 
       // DELETE /client-services/{clientId}/{serviceId}
       await detachClientService(clientId, r.serviceId);
       load();
-    } catch (e) {
-      console.error(e);
+    } catch {
       setErr("No se pudo desactivar el servicio.");
     }
   };

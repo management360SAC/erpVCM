@@ -22,6 +22,7 @@ import {
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SaveIcon from "@mui/icons-material/Save";
 import AppLayout from "../../layout/AppLayout";
+import { getAccessToken } from "../../apis/http";
 import {
   getQuote,
   getQuoteItems,
@@ -59,7 +60,7 @@ export default function EditarCotizacion() {
 
   useEffect(() => {
     if (!id) return;
-    const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
+    const token = getAccessToken();
     if (!token) { nav("/login"); return; }
 
     (async () => {

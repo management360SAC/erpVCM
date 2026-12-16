@@ -16,6 +16,8 @@ import CloseIcon from '@mui/icons-material/Close'
 import { resetPassword } from '../apis/auth'
 import { clearSession, readSession } from '../apis/session'
 import { useNavigate } from 'react-router-dom'
+import { getCurrentRole, roleLabel } from '../utils/auth'
+import { normalizeRole } from '../utils/jwt'
 
 type UserMenuProps = {
   name?: string
@@ -48,7 +50,7 @@ export default function UserMenu(props: UserMenuProps) {
     const ls = (k: string) => readSession(k) || undefined
     return {
       name: props.name ?? ls('userFullName') ?? ls('nombre') ?? ls('name') ?? 'Usuario',
-      role: (props.role ?? ls('role') ?? ls('rol') ?? 'ADMIN').toUpperCase(),
+      role: normalizeRole(props.role ?? ls('role') ?? ls('rol')) || getCurrentRole(),
       email: props.email ?? ls('email') ?? '',
       phone: props.phone ?? ls('phone') ?? ls('celular') ?? '',
       // ⬇⬇ Fallback a la imagen pública
@@ -75,15 +77,16 @@ export default function UserMenu(props: UserMenuProps) {
 
   const handleLogout = () => {
     clearSession()
-    nav('/login')
+    nav('/login', { replace: true })
   }
 
   return (
     <>
       {/* Botón de avatar en AppBar */}
-      <IconButton onClick={handleOpen} size="small" sx={{ ml: 1 }}>
+      <IconButton onClick={handleOpen} size="small" sx={{ ml: 1 }} aria-label="Abrir menú de usuario">
         <Avatar
           src={avatarUrl || '/images/user.png'}
+          alt={`Avatar de ${name}`}
           sx={{ width: 40, height: 40 }}
         >
           {!avatarUrl && getInitials(name)}
@@ -104,7 +107,7 @@ export default function UserMenu(props: UserMenuProps) {
             <Typography variant="h6" fontWeight={800}>
               Perfil de Usuario
             </Typography>
-            <IconButton size="small" onClick={handleClose}>
+            <IconButton size="small" onClick={handleClose} aria-label="Cerrar perfil">
               <CloseIcon />
             </IconButton>
           </Stack>
@@ -112,6 +115,7 @@ export default function UserMenu(props: UserMenuProps) {
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 2 }}>
             <Avatar
               src={avatarUrl || '/images/user.png'}
+              alt={`Avatar de ${name}`}
               sx={{ width: 76, height: 76, fontSize: 28 }}
             >
               {!avatarUrl && getInitials(name)}
@@ -122,7 +126,7 @@ export default function UserMenu(props: UserMenuProps) {
                 {name}
               </Typography>
               <Typography sx={{ mt: .5 }} color="text.secondary">
-                <strong>Rol:</strong> {role === 'ADMIN' ? 'ADMINISTRADOR' : role}
+                <strong>Rol:</strong> {roleLabel(role) || 'Sin rol'}
               </Typography>
               {phone && (
                 <Typography color="text.secondary">

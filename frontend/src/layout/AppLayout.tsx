@@ -25,6 +25,7 @@ import {
   Typography,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
+import type { Theme } from "@mui/material/styles";
 
 // 🔔 Notificador global de alertas (nuevo)
 import GlobalAlertNotifier from "../components/GlobalAlertNotifier";
@@ -81,6 +82,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 // Menú de usuario (avatar superior derecha)
 import UserMenu from "../components/UserMenu";
 import { clearSession, readSession } from "../apis/session";
+import { getCurrentRole, hasAnyRole, roleLabel, ROLES_ADMIN, ROLES_ADMIN_MANAGER } from "../utils/auth";
 
 // ==== Layout tokens ====
 const drawerWidthOpen = 260;
@@ -90,7 +92,7 @@ const drawerWidthClosed = 68;
 const VCM_ORANGE = "#f57c00";
 const VCM_BG_SOFT = "#fff7ed";
 
-const openedMixin = (theme: any) => ({
+const openedMixin = (theme: Theme) => ({
   width: drawerWidthOpen,
   transition: theme.transitions.create("width", {
     easing: theme.transitions.easing.sharp,
@@ -99,7 +101,7 @@ const openedMixin = (theme: any) => ({
   overflowX: "hidden",
 });
 
-const closedMixin = (theme: any) => ({
+const closedMixin = (theme: Theme) => ({
   transition: theme.transitions.create("width", {
     easing: theme.transitions.easing.sharp,
     duration: theme.transitions.duration.leavingScreen,
@@ -129,8 +131,9 @@ const Drawer = styled(MuiDrawer, {
 
 const DrawerSpacer = styled("div")(({ theme }) => ({ ...theme.mixins.toolbar }));
 
-type NavItem = { text: string; path: string; icon: JSX.Element };
-type NavGroup = { key: string; title: string; icon: JSX.Element; items: NavItem[] };
+// `roles`: si se define, el ítem solo se muestra a esos roles (el backend sigue siendo quien autoriza).
+type NavItem = { text: string; path: string; icon: JSX.Element; roles?: readonly string[] };
+type NavGroup = { key: string; title: string; icon: JSX.Element; items: NavItem[]; roles?: readonly string[] };
 
 function Group({
   title,
@@ -275,6 +278,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
     () => (readSession("username") ?? "usuario").toUpperCase(),
     []
   );
+  const role = useMemo(() => getCurrentRole(), []);
   const [year, setYear] = useState<number>(new Date().getFullYear());
   const [month, setMonth] = useState<number>(new Date().getMonth() + 1);
 
@@ -287,7 +291,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
     navigate("/login", { replace: true });
   };
 
-  const grupos: NavGroup[] = [
+  const todosLosGrupos: NavGroup[] = [
     {
       key: "inicio",
       title: "Inicio",
@@ -341,7 +345,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
         {
           text: "Alertas y Recordatorios",
           icon: <NotificationsNoneOutlinedIcon />,
-          path: "/pipeline/alertas",
+          path: "/pipeline/alertas-recordatorios",
         },
       ],
     },
@@ -423,6 +427,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
           text: "Auditoría",
           icon: <ManageSearchOutlinedIcon />,
           path: "/reportes/auditoria",
+          roles: ROLES_ADMIN,
         },
       ],
     },
@@ -440,6 +445,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
           text: "Integración Ads/Redes",
           icon: <CampaignOutlinedIcon />,
           path: "/marketing/ads",
+          roles: ROLES_ADMIN_MANAGER,
         },
         {
           text: "Landing / Formularios",
@@ -469,6 +475,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
       key: "seguridad",
       title: "Integraciones & Usuarios",
       icon: <AdminPanelSettingsOutlinedIcon />,
+      roles: ROLES_ADMIN,
       items: [
         {
           text: "Usuarios",
@@ -483,6 +490,12 @@ export default function AppLayout({ children, title, showFilters }: Props) {
       ],
     },
   ];
+
+  // Oculta lo que el rol no puede usar (rol desconocido => solo lo que no exige rol).
+  const grupos = todosLosGrupos
+    .filter((g) => !g.roles || hasAnyRole(g.roles, role))
+    .map((g) => ({ ...g, items: g.items.filter((it) => !it.roles || hasAnyRole(it.roles, role)) }))
+    .filter((g) => g.items.length > 0);
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(
     Object.fromEntries(grupos.map((g) => [g.key, false]))
@@ -516,7 +529,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
         {/* Isotipo */}
         <img
           src="/images/vcm_isotipo.png"
-          alt="VCM isotipo"
+          alt="Isotipo VCM"
           onError={(e) =>
             ((e.target as HTMLImageElement).style.display = "none")
           }
@@ -589,19 +602,20 @@ export default function AppLayout({ children, title, showFilters }: Props) {
           transition: "box-shadow 0.2s ease",
         }}
       >
-        <Avatar src="/images/user.png" alt={username} />
+        <Avatar src="/images/user.png" alt={`Avatar de ${username}`} />
         {!mini && (
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography fontWeight={700} noWrap>
               {username}
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              ADMINISTRADOR
+              {roleLabel(role) || "Sin rol"}
             </Typography>
           </Box>
         )}
         <IconButton
           color="primary"
+          aria-label="Cerrar sesión"
           onClick={onLogout}
           sx={{ cursor: "pointer" }}
         >
@@ -645,6 +659,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
           <IconButton
             edge="start"
             color="inherit"
+            aria-label={sideOpen ? "Contraer menú lateral" : "Expandir menú lateral"}
             onClick={() => setSideOpen((v) => !v)}
             sx={{ display: { xs: "none", sm: "inline-flex" }, cursor: "pointer" }}
           >
@@ -655,6 +670,7 @@ export default function AppLayout({ children, title, showFilters }: Props) {
           <IconButton
             edge="start"
             color="inherit"
+            aria-label="Abrir menú de navegación"
             onClick={() => setMobileOpen((v) => !v)}
             sx={{
               display: { xs: "inline-flex", sm: "none" },

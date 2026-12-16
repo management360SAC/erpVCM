@@ -1,209 +1,193 @@
 // src/router/routes.tsx
+import { lazy } from "react";
 import { createBrowserRouter } from "react-router-dom";
+import { Root, Redirect, RedirectWithParams } from "./helpers";
 import PrivateRoute from "../components/PrivateRoute";
+import RequireRole from "../components/RequireRole";
+import RouteError, { NotFoundView } from "../components/RouteError";
+import { ROLES_ADMIN, ROLES_ADMIN_MANAGER } from "../utils/auth";
 
+// Login se queda en el bundle principal (primera pantalla); el resto se carga por ruta.
 import LoginPage from "../pages/Login";
-import Dashboard from "../pages/Dashboard";
-import ConfigPage from "../pages/config/ConfigPage";
-import Cronogramas from "../pages/operaciones/Cronogramas";
-import UsersList from "../pages/security/UsersList";
-import UserEdit from "../pages/security/UserEdit";
-import UserNew from "../pages/security/UserNew";
 
-import RolesList from "../pages/security/RolesList";
-import RoleEdit from "../pages/security/RolesEdit";
-import RolePermissionsEdit from "../pages/security/RolePermissionsEdit";
-
-import ClientsList from "../pages/gestion/ClientsList";
-import ClientForm from "../pages/gestion/ClientForm";
-
-import ServicesList from "../pages/gestion/ServicesList";
-import ServiceForm from "../pages/gestion/ServiceForm";
-import ServiceTrackingList from "../pages/operaciones/ServiceTrackingList";
-import NpsDashboard from "../pages/operaciones/NpsDashboard";
-import NpsFormPage from "../public/NpsFormPage";
-import NpsSurveyPage from "../pages/operaciones/NpsSurveyPage";
-import LeadSourcesDashboard from "../pages/marketing/LeadSourcesDashboard";
-import Pagos from "../pages/gestion/Pagos";
-import NuevaCotizacion from "../pages/cotizaciones/NuevaCotizacion";
-import HistorialCotizaciones from "../pages/cotizaciones/HistorialCotizaciones";
-import EditarCotizacion from "../pages/cotizaciones/EditarCotizacion";
-import AlertasRecordatoriosPage from "../pages/pipeline/AlertasRecordatoriosPage";
-import ServiciosContratados from "../pages/gestion/ServiciosContratados";
-import Proyectos from "../pages/gestion/Proyectos";
-import EmbudoVentas from "../pages/pipeline/EmbudoVentas";
-import Leads from "../pages/pipeline/Leads";
-import Rentabilidad from "../pages/reportes/Rentabilidad";
-import KPIsTableros from "../pages/reportes/KPIsTableros";
-import Proyecciones from "../pages/reportes/Proyecciones";
-import ReportesDashboardPage from "../pages/reportes/ReportesDashboardPage";
-import ReportePagosPage     from "../pages/reportes/ReportePagosPage";
-import ReporteClientesPage  from "../pages/reportes/ReporteClientesPage";
-import ReportePipelinePage  from "../pages/reportes/ReportePipelinePage";
-import ReporteAuditoriaPage from "../pages/reportes/ReporteAuditoriaPage";
-
-import CampanasEmail from "../pages/marketing/CampanasEmail";
-import IntegracionAds from "../pages/marketing/IntegracionAds";
-import LandingsForm from "../pages/marketing/LandingsForm";
-import NuevaCampanaEmail from "../pages/marketing/NuevaCampanaEmail";
-import AsistenteIA from "../pages/ai/AsistenteIA";
-import ImportarInteresados from "../pages/gestion/ImportarInteresados";
-
-function NotFound() {
-  return (
-    <div style={{ padding: 24 }}>
-      <h2>404 • Página no encontrada</h2>
-      <a href="/dashboard">Ir al Dashboard</a>
-    </div>
-  );
-}
+const Dashboard = lazy(() => import("../pages/Dashboard"));
+const ConfigPage = lazy(() => import("../pages/config/ConfigPage"));
+const Cronogramas = lazy(() => import("../pages/operaciones/Cronogramas"));
+const UsersList = lazy(() => import("../pages/security/UsersList"));
+const UserEdit = lazy(() => import("../pages/security/UserEdit"));
+const UserNew = lazy(() => import("../pages/security/UserNew"));
+const RolesList = lazy(() => import("../pages/security/RolesList"));
+const RoleEdit = lazy(() => import("../pages/security/RolesEdit"));
+const RolePermissionsEdit = lazy(() => import("../pages/security/RolePermissionsEdit"));
+const ClientsList = lazy(() => import("../pages/gestion/ClientsList"));
+const ClientForm = lazy(() => import("../pages/gestion/ClientForm"));
+const ServicesList = lazy(() => import("../pages/gestion/ServicesList"));
+const ServiceForm = lazy(() => import("../pages/gestion/ServiceForm"));
+const ServiceTrackingList = lazy(() => import("../pages/operaciones/ServiceTrackingList"));
+const NpsDashboard = lazy(() => import("../pages/operaciones/NpsDashboard"));
+const NpsFormPage = lazy(() => import("../public/NpsFormPage"));
+const NpsSurveyPage = lazy(() => import("../pages/operaciones/NpsSurveyPage"));
+const LeadSourcesDashboard = lazy(() => import("../pages/marketing/LeadSourcesDashboard"));
+const Pagos = lazy(() => import("../pages/gestion/Pagos"));
+const NuevaCotizacion = lazy(() => import("../pages/cotizaciones/NuevaCotizacion"));
+const HistorialCotizaciones = lazy(() => import("../pages/cotizaciones/HistorialCotizaciones"));
+const EditarCotizacion = lazy(() => import("../pages/cotizaciones/EditarCotizacion"));
+const AlertasRecordatoriosPage = lazy(() => import("../pages/pipeline/AlertasRecordatoriosPage"));
+const ServiciosContratados = lazy(() => import("../pages/gestion/ServiciosContratados"));
+const Proyectos = lazy(() => import("../pages/gestion/Proyectos"));
+const EmbudoVentas = lazy(() => import("../pages/pipeline/EmbudoVentas"));
+const Leads = lazy(() => import("../pages/pipeline/Leads"));
+const Rentabilidad = lazy(() => import("../pages/reportes/Rentabilidad"));
+const KPIsTableros = lazy(() => import("../pages/reportes/KPIsTableros"));
+const Proyecciones = lazy(() => import("../pages/reportes/Proyecciones"));
+const ReportesDashboardPage = lazy(() => import("../pages/reportes/ReportesDashboardPage"));
+const ReportePagosPage = lazy(() => import("../pages/reportes/ReportePagosPage"));
+const ReporteClientesPage = lazy(() => import("../pages/reportes/ReporteClientesPage"));
+const ReportePipelinePage = lazy(() => import("../pages/reportes/ReportePipelinePage"));
+const ReporteAuditoriaPage = lazy(() => import("../pages/reportes/ReporteAuditoriaPage"));
+const CampanasEmail = lazy(() => import("../pages/marketing/CampanasEmail"));
+const IntegracionAds = lazy(() => import("../pages/marketing/IntegracionAds"));
+const LandingsForm = lazy(() => import("../pages/marketing/LandingsForm"));
+const NuevaCampanaEmail = lazy(() => import("../pages/marketing/NuevaCampanaEmail"));
+const AsistenteIA = lazy(() => import("../pages/ai/AsistenteIA"));
+const ImportarInteresados = lazy(() => import("../pages/gestion/ImportarInteresados"));
 
 export const router = createBrowserRouter([
-  // ================================
-  //  RUTAS PÚBLICAS
-  // ================================
-  { path: "/login", element: <LoginPage /> },
-
-  // 🔓 Formulario NPS accesible desde el correo
-  { path: "/nps", element: <NpsFormPage /> },
-  { path: "/nps/:token", element: <NpsFormPage /> },
-
-  // ================================
-  //  RUTAS PRIVADAS (requieren login)
-  // ================================
   {
-    element: <PrivateRoute />,
+    errorElement: <RouteError />,
+    element: <Root />,
     children: [
-      { path: "/", element: <Dashboard />, errorElement: <NotFound /> },
-      { path: "/dashboard", element: <Dashboard />, errorElement: <NotFound /> },
+      // ================================
+      //  RUTAS PÚBLICAS
+      // ================================
+      { path: "/login", element: <LoginPage /> },
 
-      // Seguridad > Usuarios
-      { path: "/seguridad/usuarios", element: <UsersList />, errorElement: <NotFound /> },
-      { path: "/seguridad/usuarios/nuevo", element: <UserNew />, errorElement: <NotFound /> },
-      { path: "/seguridad/usuarios/:id", element: <UserEdit />, errorElement: <NotFound /> },
+      // Formulario NPS accesible desde el correo
+      { path: "/nps", element: <NpsFormPage /> },
+      { path: "/nps/:token", element: <NpsFormPage /> },
 
-      // Seguridad > Roles
-      { path: "/seguridad/roles", element: <RolesList />, errorElement: <NotFound /> },
-      { path: "/seguridad/roles/nuevo", element: <RoleEdit />, errorElement: <NotFound /> },
-      { path: "/seguridad/roles/:id", element: <RoleEdit />, errorElement: <NotFound /> },
-      { path: "/seguridad/roles/:id/permisos", element: <RolePermissionsEdit />, errorElement: <NotFound /> },
+      // ================================
+      //  RUTAS PRIVADAS (requieren login)
+      // ================================
+      {
+        element: <PrivateRoute />,
+        children: [
+          { path: "/", element: <Redirect to="/dashboard" /> },
+          { path: "/dashboard", element: <Dashboard /> },
 
-      // Configuración
-      { path: "/configuracion", element: <ConfigPage />, errorElement: <NotFound /> },
+          // Seguridad y configuración (backend: hasRole ADMIN)
+          {
+            element: <RequireRole roles={ROLES_ADMIN} />,
+            children: [
+              { path: "/seguridad/usuarios", element: <UsersList /> },
+              { path: "/seguridad/usuarios/nuevo", element: <UserNew /> },
+              { path: "/seguridad/usuarios/:id", element: <UserEdit /> },
+              { path: "/seguridad/roles", element: <RolesList /> },
+              { path: "/seguridad/roles/nuevo", element: <RoleEdit /> },
+              { path: "/seguridad/roles/:id", element: <RoleEdit /> },
+              { path: "/seguridad/roles/:id/permisos", element: <RolePermissionsEdit /> },
+              { path: "/configuracion", element: <ConfigPage /> },
+              { path: "/reportes/auditoria", element: <ReporteAuditoriaPage /> },
+            ],
+          },
 
-      // Gestión > Clientes
-      { path: "/clientes", element: <ClientsList />, errorElement: <NotFound /> },
-      { path: "/clientes/nuevo", element: <ClientForm />, errorElement: <NotFound /> },
-      { path: "/clientes/:id", element: <ClientForm />, errorElement: <NotFound /> },
-      { path: "/clientes/importar", element: <ImportarInteresados />, errorElement: <NotFound /> },
+          // Gestión > Clientes
+          { path: "/clientes", element: <ClientsList /> },
+          { path: "/clientes/nuevo", element: <ClientForm /> },
+          { path: "/clientes/:id", element: <ClientForm /> },
+          {
+            element: <RequireRole roles={ROLES_ADMIN_MANAGER} />, // backend: /api/import/** ADMIN, MANAGER
+            children: [{ path: "/clientes/importar", element: <ImportarInteresados /> }],
+          },
 
-      // Gestión > Servicios (ruta oficial)
-      { path: "/servicios", element: <ServicesList />, errorElement: <NotFound /> },
-      { path: "/servicios/nuevo", element: <ServiceForm />, errorElement: <NotFound /> },
-      { path: "/servicios/:id", element: <ServiceForm />, errorElement: <NotFound /> },
-      { path: "/servicios/contratados", element: <ServiciosContratados />, errorElement: <NotFound /> },
-      { path: "/servicios/pagos", element: <Pagos />, errorElement: <NotFound /> },
-      { path: "/servicios/pagos/:id", element: <Pagos />, errorElement: <NotFound /> },
-      { path: "/servicios/pagos/cliente/:clientId", element: <Pagos />, errorElement: <NotFound /> },
-      { path: "/servicios/pagos/servicio/:serviceId", element: <Pagos />, errorElement: <NotFound /> },
-      { path: "/servicios/pagos/cliente/:clientId/servicio/:serviceId", element: <Pagos />, errorElement: <NotFound /> },
-      { path: "/servicios/pagos/servicio/:serviceId/cliente/:clientId", element: <Pagos />, errorElement: <NotFound /> },
-      { path: "/servicios/contratados/cliente/:clientId", element: <ServiciosContratados />, errorElement: <NotFound /> },
-      { path: "/servicios/contratados/servicio/:serviceId", element: <ServiciosContratados />, errorElement: <NotFound /> },
-      { path: "/servicios/contratados/cliente/:clientId/servicio/:serviceId", element: <ServiciosContratados />, errorElement: <NotFound /> },
-      { path: "/servicios/proyectos", element: <Proyectos />, errorElement: <NotFound /> },
+          // Gestión > Servicios (ruta oficial)
+          { path: "/servicios", element: <ServicesList /> },
+          { path: "/servicios/nuevo", element: <ServiceForm /> },
+          { path: "/servicios/:id", element: <ServiceForm /> },
+          { path: "/servicios/contratados", element: <ServiciosContratados /> },
+          { path: "/servicios/pagos", element: <Pagos /> },
+          { path: "/servicios/pagos/:id", element: <Pagos /> },
+          { path: "/servicios/pagos/cliente/:clientId", element: <Pagos /> },
+          { path: "/servicios/pagos/servicio/:serviceId", element: <Pagos /> },
+          { path: "/servicios/pagos/cliente/:clientId/servicio/:serviceId", element: <Pagos /> },
+          { path: "/servicios/pagos/servicio/:serviceId/cliente/:clientId", element: <Pagos /> },
+          { path: "/servicios/contratados/cliente/:clientId", element: <ServiciosContratados /> },
+          { path: "/servicios/contratados/servicio/:serviceId", element: <ServiciosContratados /> },
+          { path: "/servicios/contratados/cliente/:clientId/servicio/:serviceId", element: <ServiciosContratados /> },
+          { path: "/servicios/proyectos", element: <Proyectos /> },
 
-      // ALIAS para compatibilidad con /catalogo/servicios/...
-      { path: "/catalogo/servicios", element: <ServicesList />, errorElement: <NotFound /> },
-      { path: "/catalogo/servicios/nuevo", element: <ServiceForm />, errorElement: <NotFound /> },
-      { path: "/catalogo/servicios/:id", element: <ServiceForm />, errorElement: <NotFound /> },
+          // Alias /catalogo/servicios (las páginas de servicios aún navegan a estas rutas)
+          { path: "/catalogo/servicios", element: <Redirect to="/servicios" /> },
+          { path: "/catalogo/servicios/nuevo", element: <Redirect to="/servicios/nuevo" /> },
+          { path: "/catalogo/servicios/:id", element: <RedirectWithParams to="/servicios/:id" /> },
 
-      // OPS > Seguimiento de servicios
-      { path: "/operaciones/seguimiento", element: <ServiceTrackingList />, errorElement: <NotFound /> },
-      { path: "/operaciones/nps", element: <NpsDashboard />, errorElement: <NotFound /> },
-      { path: "/operaciones/nps/formulario/:token", element: <NpsFormPage />, errorElement: <NotFound /> },
+          // OPS
+          { path: "/operaciones/seguimiento", element: <ServiceTrackingList /> },
+          { path: "/operaciones/nps", element: <NpsDashboard /> },
+          { path: "/operaciones/nps/formulario/:token", element: <NpsFormPage /> },
+          { path: "/operaciones/cronogramas", element: <Cronogramas /> },
+          { path: "/operaciones/npsSurvey", element: <NpsSurveyPage /> },
 
-      { path: "/operaciones/cronogramas", element: <Cronogramas />, errorElement: <NotFound /> },
-      { path: "/operaciones/npsSurvey", element: <NpsSurveyPage />, errorElement: <NotFound /> },
+          { path: "/marketing/fuentes", element: <LeadSourcesDashboard /> },
 
-      { path: "/marketing/fuentes", element: <LeadSourcesDashboard />, errorElement: <NotFound /> },
+          // COTIZACIONES
+          { path: "/cotizaciones", element: <HistorialCotizaciones /> },
+          { path: "/cotizaciones/nueva", element: <NuevaCotizacion /> },
+          { path: "/cotizaciones/:id/editar", element: <EditarCotizacion /> },
 
-      // COTIZACIONES
-      { path: "/cotizaciones", element: <HistorialCotizaciones />, errorElement: <NotFound /> },
-      { path: "/cotizaciones/nueva", element: <NuevaCotizacion />, errorElement: <NotFound /> },
-      { path: "/cotizaciones/:id/editar", element: <EditarCotizacion />, errorElement: <NotFound /> },
+          // Pipeline > Alertas y Recordatorios (canónica) + alias
+          { path: "/pipeline/alertas-recordatorios", element: <AlertasRecordatoriosPage /> },
+          { path: "/pipeline/alertas-recordatorios/*", element: <Redirect to="/pipeline/alertas-recordatorios" /> },
+          { path: "/pipeline/alertas", element: <Redirect to="/pipeline/alertas-recordatorios" /> },
+          { path: "/pipeline/alertas/recordatorios", element: <Redirect to="/pipeline/alertas-recordatorios" /> },
+          { path: "/pipeline/recordatorios", element: <Redirect to="/pipeline/alertas-recordatorios" /> },
+          { path: "/pipeline/recordatorios/alertas", element: <Redirect to="/pipeline/alertas-recordatorios" /> },
+          { path: "/pipeline/embudoVentas", element: <EmbudoVentas /> },
+          { path: "/pipeline/leads", element: <Leads /> },
 
-      // Pipeline > Alertas y Recordatorios
-      { path: "/pipeline/alertas-recordatorios", element: <AlertasRecordatoriosPage />, errorElement: <NotFound /> },
-      { path: "/pipeline/alertas-recordatorios/:filter", element: <AlertasRecordatoriosPage />, errorElement: <NotFound /> },
-      { path: "/pipeline/alertas-recordatorios/:filter/:subfilter", element: <AlertasRecordatoriosPage />, errorElement: <NotFound /> },
-      { path: "/pipeline/alertas/recordatorios", element: <AlertasRecordatoriosPage />, errorElement: <NotFound /> },
-      { path: "/pipeline/recordatorios/alertas", element: <AlertasRecordatoriosPage />, errorElement: <NotFound /> },
-      { path: "/pipeline/recordatorios", element: <AlertasRecordatoriosPage />, errorElement: <NotFound /> },
-      { path: "/pipeline/embudoVentas", element: <EmbudoVentas />, errorElement: <NotFound /> },
-      { path: "/pipeline/alertas", element: <AlertasRecordatoriosPage />, errorElement: <NotFound /> },
-      { path: "/pipeline/leads", element: <Leads />, errorElement: <NotFound /> },
+          // REPORTES & ANALÍTICA
+          { path: "/reportes/dashboard", element: <ReportesDashboardPage /> },
+          { path: "/reportes/pagos", element: <ReportePagosPage /> },
+          { path: "/reportes/clientes", element: <ReporteClientesPage /> },
+          { path: "/reportes/pipeline", element: <ReportePipelinePage /> },
 
-      // REPORTES & ANALÍTICA — nuevas rutas
-      { path: "/reportes/dashboard",  element: <ReportesDashboardPage />, errorElement: <NotFound /> },
-      { path: "/reportes/pagos",      element: <ReportePagosPage />,      errorElement: <NotFound /> },
-      { path: "/reportes/clientes",   element: <ReporteClientesPage />,   errorElement: <NotFound /> },
-      { path: "/reportes/pipeline",   element: <ReportePipelinePage />,   errorElement: <NotFound /> },
-      { path: "/reportes/auditoria",  element: <ReporteAuditoriaPage />,  errorElement: <NotFound /> },
+          { path: "/reportes/kpis", element: <KPIsTableros /> },
+          { path: "/reportes/kpis/*", element: <Redirect to="/reportes/kpis" /> },
+          { path: "/reportes/analitica/kpis", element: <Redirect to="/reportes/kpis" /> },
 
-      // REPORTES & ANALÍTICA — existentes
-      { path: "/reportes/kpis", element: <KPIsTableros />, errorElement: <NotFound /> },
-      { path: "/reportes/kpis/:filter", element: <KPIsTableros />, errorElement: <NotFound /> },
-      { path: "/reportes/kpis/:filter/:subfilter", element: <KPIsTableros />, errorElement: <NotFound /> },
+          { path: "/reportes/proyecciones", element: <Proyecciones /> },
+          { path: "/reportes/proyecciones/*", element: <Redirect to="/reportes/proyecciones" /> },
+          { path: "/reportes/analitica/proyecciones", element: <Redirect to="/reportes/proyecciones" /> },
 
-      { path: "/reportes/proyecciones", element: <Proyecciones />, errorElement: <NotFound /> },
-      { path: "/reportes/proyecciones/:filter", element: <Proyecciones />, errorElement: <NotFound /> },
-      { path: "/reportes/proyecciones/:filter/:subfilter", element: <Proyecciones />, errorElement: <NotFound /> },
+          { path: "/reportes/rentabilidad", element: <Rentabilidad /> },
+          { path: "/reportes/rentabilidad/*", element: <Redirect to="/reportes/rentabilidad" /> },
+          { path: "/rentabilidad", element: <Redirect to="/reportes/rentabilidad" /> },
+          { path: "/rentabilidad/*", element: <Redirect to="/reportes/rentabilidad" /> },
+          { path: "/reportes/analitica/rentabilidad", element: <Redirect to="/reportes/rentabilidad" /> },
 
-      { path: "/reportes/rentabilidad", element: <Rentabilidad />, errorElement: <NotFound /> },
-      { path: "/reportes/rentabilidad/:filter", element: <Rentabilidad />, errorElement: <NotFound /> },
-      { path: "/reportes/rentabilidad/:filter/:subfilter", element: <Rentabilidad />, errorElement: <NotFound /> },
+          // MARKETING & ESCALABILIDAD (canónicas: /email, /ads, /landing)
+          { path: "/marketing/email", element: <CampanasEmail /> },
+          { path: "/marketing/email/nueva", element: <NuevaCampanaEmail /> },
+          { path: "/marketing/email/*", element: <Redirect to="/marketing/email" /> },
+          { path: "/marketing/campanas/*", element: <Redirect to="/marketing/email" /> },
 
-      // aliases para compatibilidad
-      { path: "/rentabilidad", element: <Rentabilidad />, errorElement: <NotFound /> },
-      { path: "/rentabilidad/:filter", element: <Rentabilidad />, errorElement: <NotFound /> },
-      { path: "/rentabilidad/:filter/:subfilter", element: <Rentabilidad />, errorElement: <NotFound /> },
+          {
+            element: <RequireRole roles={ROLES_ADMIN_MANAGER} />, // backend: /api/integrations/** ADMIN, MANAGER
+            children: [{ path: "/marketing/ads", element: <IntegracionAds /> }],
+          },
+          { path: "/marketing/ads/*", element: <Redirect to="/marketing/ads" /> },
+          { path: "/marketing/integraciones/*", element: <Redirect to="/marketing/ads" /> },
 
-      { path: "/reportes/analitica/rentabilidad", element: <Rentabilidad />, errorElement: <NotFound /> },
-      { path: "/reportes/analitica/kpis", element: <KPIsTableros />, errorElement: <NotFound /> },
-      { path: "/reportes/analitica/proyecciones", element: <Proyecciones />, errorElement: <NotFound /> },
+          { path: "/marketing/landing", element: <LandingsForm /> },
+          { path: "/marketing/landing/*", element: <Redirect to="/marketing/landing" /> },
+          { path: "/marketing/landings/*", element: <Redirect to="/marketing/landing" /> },
 
-      // MARKETING & ESCALABILIDAD
-      { path: "/marketing/campanas", element: <CampanasEmail />, errorElement: <NotFound /> },
-      { path: "/marketing/campanas/:filter", element: <CampanasEmail />, errorElement: <NotFound /> },
-      { path: "/marketing/campanas/:filter/:subfilter", element: <CampanasEmail />, errorElement: <NotFound /> },
+          // ASISTENTE IA
+          { path: "/asistente-ia", element: <AsistenteIA /> },
+        ],
+      },
 
-      { path: "/marketing/integraciones", element: <IntegracionAds />, errorElement: <NotFound /> },
-      { path: "/marketing/integraciones/:filter", element: <IntegracionAds />, errorElement: <NotFound /> },
-      { path: "/marketing/integraciones/:filter/:subfilter", element: <IntegracionAds />, errorElement: <NotFound /> },
-
-      { path: "/marketing/landings", element: <LandingsForm />, errorElement: <NotFound /> },
-      { path: "/marketing/landings/:filter", element: <LandingsForm />, errorElement: <NotFound /> },
-      { path: "/marketing/landings/:filter/:subfilter", element: <LandingsForm />, errorElement: <NotFound /> },
-
-      { path: "/marketing/email", element: <CampanasEmail />, errorElement: <NotFound /> },
-      { path: "/marketing/email/:filter", element: <CampanasEmail />, errorElement: <NotFound /> },
-      { path: "/marketing/email/:filter/:subfilter", element: <CampanasEmail />, errorElement: <NotFound /> },
-
-      { path: "/marketing/ads", element: <IntegracionAds />, errorElement: <NotFound /> },
-      { path: "/marketing/ads/:filter", element: <IntegracionAds />, errorElement: <NotFound /> },
-      { path: "/marketing/ads/:filter/:subfilter", element: <IntegracionAds />, errorElement: <NotFound /> },
-
-      { path: "/marketing/landing", element: <LandingsForm />, errorElement: <NotFound /> },
-      { path: "/marketing/landing/:filter", element: <LandingsForm />, errorElement: <NotFound /> },
-      { path: "/marketing/landing/:filter/:subfilter", element: <LandingsForm />, errorElement: <NotFound /> },
-
-      { path: "/marketing/email/nueva", element: <NuevaCampanaEmail />, errorElement: <NotFound /> },
-
-      // ASISTENTE IA
-      { path: "/asistente-ia", element: <AsistenteIA />, errorElement: <NotFound /> },
+      { path: "*", element: <NotFoundView /> },
     ],
   },
-
-  { path: "*", element: <NotFound /> },
 ]);

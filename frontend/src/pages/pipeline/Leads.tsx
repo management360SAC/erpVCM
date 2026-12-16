@@ -1,5 +1,5 @@
 // src/pages/leads/Leads.tsx
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Avatar,
@@ -44,6 +44,7 @@ import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
 
 import AppLayout from "../../layout/AppLayout";
 import { getServices, type ServiceResponse } from "../../apis/service";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 
 // ======================================================
 //                 TIPOS (ACTUALIZADOS)
@@ -120,9 +121,6 @@ async function listLeads(params: {
   status?: string;
   sourceCode?: string;
 }) {
-  const token =
-    localStorage.getItem("accessToken") || localStorage.getItem("token");
-
   const qs = new URLSearchParams();
   qs.set("page", String(params.page ?? 0));
   qs.set("size", String(params.size ?? 10));
@@ -130,56 +128,46 @@ async function listLeads(params: {
   if (params.status && params.status !== "TODOS") qs.set("status", params.status);
   if (params.sourceCode && params.sourceCode !== "TODOS") qs.set("sourceCode", params.sourceCode);
 
-  const res = await fetch(`/api/leads?${qs.toString()}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  const res = await authFetch(`/api/leads?${qs.toString()}`, {
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
 async function updateLeadStatusApi(id: number, status: LeadStatus) {
-  const token =
-    localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/leads/${id}/status`, {
+  const res = await authFetch(`/api/leads/${id}/status`, {
     method: "PUT",
     headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ status }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
 async function createLeadApi(body: LeadCreateRequest) {
-  const token =
-    localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/leads`, {
+  const res = await authFetch(`/api/leads`, {
     method: "POST",
     headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
 // PUT /api/leads/:id  (para editar)
 async function updateLeadApi(id: number, body: LeadCreateRequest): Promise<Lead> {
-  const token =
-    localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/leads/${id}`, {
+  const res = await authFetch(`/api/leads/${id}`, {
     method: "PUT",
     headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
@@ -189,7 +177,10 @@ async function updateLeadApi(id: number, body: LeadCreateRequest): Promise<Lead>
 
 const fmtDate = (d?: string | null) => {
   if (!d) return "—";
-  const dt = new Date(d);
+  // 'YYYY-MM-DD' se interpreta como fecha local (no UTC) para no mostrar el día anterior en Lima
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  const dt = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(d);
+  if (Number.isNaN(dt.getTime())) return "—";
   return new Intl.DateTimeFormat("es-PE", {
     year: "numeric",
     month: "2-digit",
@@ -349,7 +340,11 @@ export default function Leads() {
     return () => clearTimeout(t);
   }, [q]);
 
+  // Evita que una respuesta vieja pise a una más reciente (o llegue tras desmontar)
+  const fetchSeq = useRef(0);
+
   async function fetchData() {
+    const seq = ++fetchSeq.current;
     try {
       setLoading(true);
       setErrorMsg("");
@@ -360,14 +355,16 @@ export default function Leads() {
         status: status || undefined,
         sourceCode: sourceFilter !== "TODOS" ? sourceFilter : undefined,
       });
+      if (seq !== fetchSeq.current) return;
       setRows(data.content || []);
       setTotalElements(data.totalElements || 0);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudieron cargar los leads");
+    } catch (e: unknown) {
+      if (seq !== fetchSeq.current) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudieron cargar los leads");
       setRows([]);
       setTotalElements(0);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }
 
@@ -387,36 +384,19 @@ export default function Leads() {
 
   useEffect(() => {
     document.title = "Leads";
-    const token =
-      localStorage.getItem("accessToken") ||
-      localStorage.getItem("token");
-    if (!token) return;
+    if (!getAccessToken()) return;
     fetchData();
+    return () => {
+      fetchSeq.current++;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, rowsPerPage, debouncedQ, status, sourceFilter]);
 
   // cargar catálogo de servicios una sola vez
   useEffect(() => {
-    const token =
-      localStorage.getItem("accessToken") ||
-      localStorage.getItem("token");
-    if (!token) return;
+    if (!getAccessToken()) return;
     loadServices();
   }, []);
-
-  const filtered = useMemo(() => {
-    if (!debouncedQ.trim()) return rows;
-    const ql = debouncedQ.toLowerCase();
-    return rows.filter(
-      (r) =>
-        (r.fullName || "").toLowerCase().includes(ql) ||
-        (r.email || "").toLowerCase().includes(ql) ||
-        (r.phone || "").toLowerCase().includes(ql) ||
-        (r.formName || "").toLowerCase().includes(ql) ||
-        (r.company || "").toLowerCase().includes(ql) ||
-        (r.serviceName || "").toLowerCase().includes(ql)
-    );
-  }, [rows, debouncedQ]);
 
   // ==== cambio de estado ====
   const openStatusMenu = (e: any, lead: Lead) => {
@@ -440,9 +420,9 @@ export default function Leads() {
       setStatusUpdatingId(statusLead.id);
       await updateLeadStatusApi(statusLead.id, newStatus);
       await fetchData();
-    } catch (e: any) {
+    } catch (e: unknown) {
       setErrorMsg(
-        e?.message || "No se pudo actualizar el estado del lead."
+        getErrorMessage(e) || "No se pudo actualizar el estado del lead."
       );
     } finally {
       setStatusUpdatingId(null);
@@ -476,9 +456,6 @@ export default function Leads() {
       return;
     }
 
-    const MIN_LOADING_MS = 4000;
-    const start = Date.now();
-
     try {
       setNewError(null);
       setNewSaving(true);
@@ -495,30 +472,17 @@ export default function Leads() {
         sourceCode: newForm.sourceCode?.trim() || "crm-manual",
       });
 
-      // asegurar mínimo 4s
-      const elapsed = Date.now() - start;
-      const remaining = MIN_LOADING_MS - elapsed;
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-      }
-
       setCreateModalLoading(false);
       setCreateModalError(false);
       setCreateModalMessage("El lead se creó correctamente.");
 
       setNewOpen(false);
       await fetchData(); // recarga tabla
-    } catch (e: any) {
-      const elapsed = Date.now() - start;
-      const remaining = MIN_LOADING_MS - elapsed;
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-      }
-
+    } catch (e: unknown) {
       setCreateModalLoading(false);
       setCreateModalError(true);
       setCreateModalMessage(
-        e?.message || "No se pudo crear el lead. Inténtalo nuevamente."
+        getErrorMessage(e) || "No se pudo crear el lead. Inténtalo nuevamente."
       );
     } finally {
       setNewSaving(false);
@@ -569,9 +533,6 @@ export default function Leads() {
     }
     if (!editForm.id) return;
 
-    const MIN_LOADING_MS = 4000;
-    const start = Date.now();
-
     try {
       setEditError(null);
       setEditSaving(true);
@@ -588,29 +549,17 @@ export default function Leads() {
         sourceCode: editForm.sourceCode?.trim() || "crm-manual",
       });
 
-      const elapsed = Date.now() - start;
-      const remaining = MIN_LOADING_MS - elapsed;
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-      }
-
       setUpdateModalLoading(false);
       setUpdateModalError(false);
       setUpdateModalMessage("Los cambios se guardaron correctamente.");
 
       await fetchData();
       setEditOpen(false);
-    } catch (e: any) {
-      const elapsed = Date.now() - start;
-      const remaining = MIN_LOADING_MS - elapsed;
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-      }
-
+    } catch (e: unknown) {
       setUpdateModalLoading(false);
       setUpdateModalError(true);
       setUpdateModalMessage(
-        e?.message || "No se pudieron guardar los cambios del lead."
+        getErrorMessage(e) || "No se pudieron guardar los cambios del lead."
       );
     } finally {
       setEditSaving(false);
@@ -780,7 +729,7 @@ export default function Leads() {
             )}
 
             {!loading &&
-              filtered.map((r, idx) => (
+              rows.map((r, idx) => (
                 <TableRow key={r.id} hover>
                   <TableCell>{page * rowsPerPage + idx + 1}</TableCell>
 
@@ -864,6 +813,7 @@ export default function Leads() {
                         <IconButton
                           size="small"
                           color="primary"
+                          aria-label="Ver lead"
                           onClick={() => openViewLead(r)}
                         >
                           <VisibilityIcon fontSize="small" />
@@ -872,6 +822,7 @@ export default function Leads() {
                       <Tooltip title="Editar">
                         <IconButton
                           size="small"
+                          aria-label="Editar lead"
                           onClick={() => openEditLead(r)}
                         >
                           <EditIcon fontSize="small" />
@@ -882,7 +833,7 @@ export default function Leads() {
                 </TableRow>
               ))}
 
-            {!loading && filtered.length === 0 && (
+            {!loading && rows.length === 0 && (
               <TableRow>
                 <TableCell colSpan={7}>
                   <Box

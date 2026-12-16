@@ -17,6 +17,7 @@ import {
 import { getClients, type ClientResponse } from "../../apis/client";
 import { getServices, type ServiceResponse } from "../../apis/service";
 import type { Stage } from "./EmbudoVentas";
+import { authFetch, getErrorMessage, parseApiError } from "../../apis/http";
 
 const STAGE_OPTIONS: { value: Stage; label: string }[] = [
   { value: "PROSPECTO", label: "Prospecto" },
@@ -75,6 +76,8 @@ export default function NuevaOportunidadModal({ open, onClose, onCreated }: Nuev
         setLoadingClients(true);
         const data = await getClients();
         setClientsList(data || []);
+      } catch {
+        setClientsList([]);
       } finally {
         setLoadingClients(false);
       }
@@ -85,6 +88,8 @@ export default function NuevaOportunidadModal({ open, onClose, onCreated }: Nuev
         setLoadingServices(true);
         const data = await getServices({ onlyActive: true });
         setServicesList(data || []);
+      } catch {
+        setServicesList([]);
       } finally {
         setLoadingServices(false);
       }
@@ -122,16 +127,22 @@ export default function NuevaOportunidadModal({ open, onClose, onCreated }: Nuev
       setErrorMsg("El título de la oportunidad es requerido.");
       return;
     }
+    // Monto opcional, pero si se ingresa debe ser un número finito positivo
+    let amountNum: number | null = null;
+    if (String(amount).trim() !== "") {
+      const n = Number(String(amount).replace(",", "."));
+      if (!Number.isFinite(n) || n <= 0) {
+        setErrorMsg("El monto debe ser un número mayor a 0.");
+        return;
+      }
+      amountNum = Math.round(n * 100) / 100;
+    }
     try {
       setSaving(true);
       setErrorMsg("");
-      const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-      const res = await fetch(`/api/deals`, {
+      const res = await authFetch(`/api/deals`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: title.trim(),
           clientId: client?.id ?? null,
@@ -144,19 +155,18 @@ export default function NuevaOportunidadModal({ open, onClose, onCreated }: Nuev
               }
             : null,
           serviceId: serviceId || null,
-          amount: amount ? Number(amount) : null,
+          amount: amountNum,
           currency,
           stage,
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err?.error || "No se pudo crear la oportunidad.");
+        throw new Error(await parseApiError(res));
       }
       onCreated();
       onClose();
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudo crear la oportunidad.");
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || "No se pudo crear la oportunidad.");
     } finally {
       setSaving(false);
     }

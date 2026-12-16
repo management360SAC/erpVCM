@@ -1,5 +1,5 @@
 // src/components/GlobalAlertNotifier.tsx
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -10,179 +10,124 @@ import {
   Paper,
   Stack,
 } from "@mui/material";
+import type { SlideProps } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import NotificationsActiveIcon from "@mui/icons-material/NotificationsActive";
 import { listAlerts, markAlertRead, type AlertItem } from "../apis/alertsApi";
+import { getAccessToken, SESSION_EXPIRED_EVENT } from "../apis/http";
+import { readSession } from "../apis/session";
 
-type SlideTransitionProps = {
-  children: React.ReactElement<any, any>;
-};
+const POLL_MS = 15000;
 
-function SlideTransition(props: SlideTransitionProps) {
+function SlideTransition(props: SlideProps) {
   return <Slide {...props} direction="left" />;
 }
 
 export default function GlobalAlertNotifier() {
   const [current, setCurrent] = useState<AlertItem | null>(null);
   const [open, setOpen] = useState(false);
-  const [shownIds, setShownIds] = useState<Set<number>>(new Set());
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  // Ref (no state): el intervalo vive entre renders y necesita ver siempre el set actual.
+  const shownIds = useRef<Set<number>>(new Set());
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Lee el usuario activo desde localStorage
+  // Lee el usuario activo de la sesión
   const getActiveUserId = () => {
-    if (typeof window === "undefined") return null;
-    const raw = localStorage.getItem("userId");
+    const raw = readSession("userId");
     if (!raw) return null;
     const n = Number(raw);
     return Number.isNaN(n) ? null : n;
   };
 
   // Carga la próxima alerta no leída que debe ejecutarse AHORA
-  const loadNext = async () => {
+  const loadNext = useCallback(async () => {
+    // Sin sesión o con la pestaña oculta no se consulta nada.
+    if (!getAccessToken() || document.hidden) return;
     try {
-      console.log("🔔 Verificando alertas...", new Date().toISOString());
-
       const activeUserId = getActiveUserId();
-      console.log("👤 Usuario activo:", activeUserId);
-
-      // Obtener alertas activas, no leídas y del usuario actual (si hay userId)
-      // Construir los params en una variable con tipo permissivo para evitar
-      // el chequeo de propiedades extra en literales de objeto.
-      const params: any = {
+      const page = await listAlerts({
         all: false,
         page: 0,
         size: 50,
         activo: true,
         leido: false,
-      };
-      if (activeUserId != null) {
-        params.userId = activeUserId;
-      }
-      const page = await listAlerts(params);
-
-      console.log(`📋 Alertas obtenidas: ${page.content.length}`, page.content);
-
-      if (page.content.length === 0) {
-        console.log("✅ No hay alertas pendientes");
-        return;
-      }
+        ...(activeUserId != null ? { userId: activeUserId } : {}),
+      });
+      if (page.content.length === 0) return;
 
       const now = new Date();
-
       const pendingAlerts = page.content.filter((alert) => {
-        // 0) No repetir en esta sesión
-        if (shownIds.has(alert.id)) {
-          console.log(`⏭️  Alerta ${alert.id} ya fue mostrada en esta sesión`);
-          return false;
-        }
-
-        // 1) Seguridad extra: no mostrar si ya tiene readAt (aunque backend filtre)
-        if (alert.readAt) {
-          console.log(
-            `⛔ Alerta ${alert.id} tiene readAt=${alert.readAt}, se considera leída`
-          );
-          return false;
-        }
-
-        // 2) Validar que la alerta pertenezca al usuario activo
-        //    Si quieres que solo se muestren alertas con userId EXACTO:
-        const alertUserId = (alert as any).userId;
-        if (activeUserId && alertUserId && alertUserId !== activeUserId) {
-          console.log(
-            `⛔ Alerta ${alert.id} pertenece a userId=${alertUserId}, distinto del activo=${activeUserId}`
-          );
-          return false;
-        }
-
-        // 3) Validar tiempo de ejecución (próxima ejecución)
-        if (!alert.proximaEjecucion) {
-          // Si no tiene proximaEjecucion, se puede mostrar inmediatamente
-          console.log(
-            `📅 Alerta "${alert.titulo || alert.title}" sin proximaEjecucion, mostrando ahora`
-          );
-          return true;
-        }
-
-        const nextExec = new Date(alert.proximaEjecucion);
-        const shouldShow = nextExec <= now;
-
-        console.log(`📅 Alerta "${alert.titulo || alert.title}":`, {
-          id: alert.id,
-          proximaEjecucion: alert.proximaEjecucion,
-          ahora: now.toISOString(),
-          deberiamostrarse: shouldShow,
-        });
-
-        return shouldShow;
+        if (shownIds.current.has(alert.id)) return false; // no repetir en esta sesión
+        if (alert.readAt) return false; // ya leída
+        if (activeUserId && alert.userId && alert.userId !== activeUserId) return false; // de otro usuario
+        if (!alert.proximaEjecucion) return true; // sin fecha: mostrar ya
+        return new Date(alert.proximaEjecucion) <= now;
       });
 
       if (pendingAlerts.length > 0) {
-        // Ordenar por próxima ejecución (más antigua primero)
+        // Más antigua primero
         pendingAlerts.sort((a, b) => {
-          const timeA = a.proximaEjecucion
-            ? new Date(a.proximaEjecucion).getTime()
-            : 0;
-          const timeB = b.proximaEjecucion
-            ? new Date(b.proximaEjecucion).getTime()
-            : 0;
+          const timeA = a.proximaEjecucion ? new Date(a.proximaEjecucion).getTime() : 0;
+          const timeB = b.proximaEjecucion ? new Date(b.proximaEjecucion).getTime() : 0;
           return timeA - timeB;
         });
-
         const nextAlert = pendingAlerts[0];
-        console.log("🎯 Mostrando alerta:", nextAlert);
-
+        shownIds.current.add(nextAlert.id);
         setCurrent(nextAlert);
         setOpen(true);
-        setShownIds((prev) => new Set(prev).add(nextAlert.id));
-      } else {
-        console.log("⏰ Hay alertas, pero ninguna debe ejecutarse todavía");
       }
-    } catch (err) {
-      console.error("❌ Error cargando alerta global:", err);
+    } catch {
+      // Fallo de red/permiso: se reintenta en el próximo ciclo, sin ruido en consola.
     }
-  };
-
-  useEffect(() => {
-    console.log("🚀 GlobalAlertNotifier montado");
-
-    // Cargar inmediatamente
-    loadNext();
-
-    // Revisar cada 15 segundos (puedes ajustar)
-    intervalRef.current = setInterval(() => {
-      console.log("⏱️  Intervalo: verificando alertas...");
-      loadNext();
-    }, 15000);
-
-    return () => {
-      console.log("🛑 GlobalAlertNotifier desmontado");
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
-    };
   }, []);
 
-  const handleClose = async (_?: any, reason?: string) => {
+  useEffect(() => {
+    const stop = () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+    };
+    const start = () => {
+      stop();
+      if (document.hidden || !getAccessToken()) return;
+      void loadNext();
+      intervalRef.current = setInterval(() => void loadNext(), POLL_MS);
+    };
+
+    // Pausar con la pestaña oculta; al volver, consultar de inmediato.
+    const onVisibility = () => (document.hidden ? stop() : start());
+    // Detener al cerrar sesión (la expiración de http.ts emite este evento).
+    const onSessionExpired = () => {
+      stop();
+      setOpen(false);
+      setCurrent(null);
+    };
+
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+    };
+  }, [loadNext]);
+
+  const handleClose = async (_?: unknown, reason?: string) => {
     if (reason === "clickaway") return;
 
-    console.log("👋 Cerrando alerta:", current?.id);
     setOpen(false);
 
     if (current) {
       try {
         await markAlertRead(current.id);
-        console.log("✅ Alerta marcada como leída:", current.id);
-      } catch (err) {
-        console.error("❌ Error marcando alerta como leída:", err);
+      } catch {
+        /* se reintentará cuando vuelva a aparecer en el listado */
       }
     }
 
     setCurrent(null);
-
-    setTimeout(() => {
-      console.log("🔄 Buscando siguiente alerta...");
-      loadNext();
-    }, 1000);
+    setTimeout(() => void loadNext(), 1000);
   };
 
   if (!current) return null;
@@ -271,6 +216,7 @@ export default function GlobalAlertNotifier() {
 
           <IconButton
             size="small"
+            aria-label="Cerrar alerta"
             onClick={handleClose}
             sx={{
               color: "text.secondary",

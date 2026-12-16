@@ -1,5 +1,5 @@
 // src/pages/cotizaciones/HistorialCotizaciones.tsx
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Avatar,
@@ -30,6 +30,7 @@ import {
   DialogContent,
   DialogActions,
   Alert,
+  Snackbar,
 } from "@mui/material";
 
 import SearchIcon from "@mui/icons-material/Search";
@@ -42,6 +43,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
 
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 
 /* ================= Tipos que mapean al backend ================= */
 type QuoteStatus = "BORRADOR" | "ENVIADA" | "APROBADA" | "RECHAZADA";
@@ -121,6 +123,7 @@ export default function HistorialCotizaciones() {
   const [rows, setRows] = useState<QuoteApi[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [toast, setToast] = useState<{ msg: string; severity: "error" | "warning" | "success" } | null>(null);
 
   /* ================= Filtros ================= */
   const [searchQuery, setSearchQuery] = useState("");
@@ -142,23 +145,21 @@ export default function HistorialCotizaciones() {
   /* ================= Auth + título ================= */
   useEffect(() => {
     document.title = "Historial de Cotizaciones";
-    const token =
-      localStorage.getItem("accessToken") || localStorage.getItem("token");
-    if (!token) {
+    if (!getAccessToken()) {
       nav("/login");
       return;
     }
   }, [nav]);
 
   /* ================= Cargar datos ================= */
+  const fetchSeq = useRef(0);
   const fetchData = async () => {
+    const seq = ++fetchSeq.current;
     try {
       setLoading(true);
       setErrorMsg("");
 
-      const token =
-        localStorage.getItem("accessToken") || localStorage.getItem("token");
-      if (!token) throw new Error("Sesión expirada");
+      if (!getAccessToken()) throw new Error("Sesión expirada");
 
       const params = new URLSearchParams();
       params.set("page", String(page));
@@ -167,16 +168,10 @@ export default function HistorialCotizaciones() {
       if (debouncedQ.trim() !== "") params.set("q", debouncedQ.trim());
 
       // GET /api/quotes?page=&size=&status=&q=
-      const res = await fetch(`/api/quotes?${params.toString()}`, {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const res = await authFetch(`/api/quotes?${params.toString()}`);
 
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Error ${res.status}`);
+        throw new Error(await parseApiError(res));
       }
 
       const data: {
@@ -185,6 +180,7 @@ export default function HistorialCotizaciones() {
         number: number;
         size: number;
       } = await res.json();
+      if (seq !== fetchSeq.current) return;
 
       // Normalización de claves de vigencia
       const rawRows = data.content || [];
@@ -201,17 +197,21 @@ export default function HistorialCotizaciones() {
 
       setRows(normalizedRows);
       setTotalElements(data.totalElements || 0);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "Error cargando cotizaciones");
+    } catch (e: unknown) {
+      if (seq !== fetchSeq.current) return;
+      setErrorMsg(getErrorMessage(e) || "Error cargando cotizaciones");
       setRows([]);
       setTotalElements(0);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchData();
+    return () => {
+      fetchSeq.current++;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, rowsPerPage, estadoFiltro, debouncedQ]);
 
@@ -230,19 +230,9 @@ export default function HistorialCotizaciones() {
   const fetchQuoteItems = async (quoteId: number) => {
     try {
       setSvcLoading(true);
-      const token =
-        localStorage.getItem("accessToken") || localStorage.getItem("token");
-      if (!token) throw new Error("Sesión expirada");
-
-      const res = await fetch(`/api/quotes/${quoteId}/items`, {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const res = await authFetch(`/api/quotes/${quoteId}/items`);
       if (!res.ok) {
-        const txt = await res.text();
-        throw new Error(txt || `Error ${res.status}`);
+        throw new Error(await parseApiError(res));
       }
       const data: QuoteItemApi[] = await res.json();
       setSvcItems(data || []);
@@ -261,12 +251,15 @@ export default function HistorialCotizaciones() {
     fetchQuoteItems(row.id);
   };
 
-  const svcSubtotal = useMemo(
-    () => svcItems.reduce((acc, it) => acc + Number(it.cost || 0), 0),
+  // Cálculo en céntimos enteros para evitar errores de coma flotante
+  const svcSubtotalCents = useMemo(
+    () => svcItems.reduce((acc, it) => acc + Math.round((Number(it.cost) || 0) * 100), 0),
     [svcItems]
   );
-  const svcIgv = useMemo(() => svcSubtotal * 0.18, [svcSubtotal]);
-  const svcTotal = useMemo(() => svcSubtotal + svcIgv, [svcSubtotal, svcIgv]);
+  const svcIgvCents = Math.round((svcSubtotalCents * 18) / 100);
+  const svcSubtotal = svcSubtotalCents / 100;
+  const svcIgv = svcIgvCents / 100;
+  const svcTotal = (svcSubtotalCents + svcIgvCents) / 100;
 
   /* ================= Modal: Editar vigencia (validUntil) ================= */
   const [vigOpen, setVigOpen] = useState(false);
@@ -284,28 +277,20 @@ export default function HistorialCotizaciones() {
     if (!vigRow) return;
     try {
       setVigLoading(true);
-      const token =
-        localStorage.getItem("accessToken") || localStorage.getItem("token");
-      if (!token) throw new Error("Sesión expirada");
-
-      const res = await fetch(`/api/quotes/${vigRow.id}/valid-until`, {
+      const res = await authFetch(`/api/quotes/${vigRow.id}/valid-until`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ validUntil: vigDate || null }),
       });
 
       if (!res.ok) {
-        const txt = await res.text();
-        throw new Error(txt || `Error ${res.status}`);
+        throw new Error(await parseApiError(res));
       }
 
       setVigOpen(false);
       fetchData();
-    } catch (e: any) {
-      alert(e?.message || "No se pudo actualizar la vigencia.");
+    } catch (e: unknown) {
+      setToast({ severity: "error", msg: getErrorMessage(e) || "No se pudo actualizar la vigencia." });
     } finally {
       setVigLoading(false);
     }
@@ -328,39 +313,29 @@ export default function HistorialCotizaciones() {
     
     // Validar que esté en estado ENVIADA
     if (approveRow.status !== "ENVIADA") {
-      alert("Solo se pueden aprobar cotizaciones en estado ENVIADA");
+      setToast({ severity: "warning", msg: "Solo se pueden aprobar cotizaciones en estado ENVIADA" });
       return;
     }
 
     try {
       setApproveLoading(true);
-      const token =
-        localStorage.getItem("accessToken") || localStorage.getItem("token");
-      if (!token) throw new Error("Sesión expirada");
-
-      const res = await fetch(`/api/quotes/${approveRow.id}/approve`, {
+      const res = await authFetch(`/api/quotes/${approveRow.id}/approve`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           reason: approveReason || "Aprobada desde el sistema",
         }),
       });
 
       if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.error || `Error ${res.status}`);
+        throw new Error(await parseApiError(res));
       }
 
-      // Esperar 5 segundos antes de cerrar y actualizar
-      await new Promise(resolve => setTimeout(resolve, 5000));
-      
       setApproveOpen(false);
+      setToast({ severity: "success", msg: "Cotización aprobada." });
       fetchData(); // Refrescar la tabla
-    } catch (e: any) {
-      alert(e?.message || "No se pudo aprobar la cotización.");
+    } catch (e: unknown) {
+      setToast({ severity: "error", msg: getErrorMessage(e) || "No se pudo aprobar la cotización." });
     } finally {
       setApproveLoading(false);
     }
@@ -383,42 +358,32 @@ export default function HistorialCotizaciones() {
     
     // Validar que esté en estado ENVIADA
     if (rejectRow.status !== "ENVIADA") {
-      alert("Solo se pueden rechazar cotizaciones en estado ENVIADA");
+      setToast({ severity: "warning", msg: "Solo se pueden rechazar cotizaciones en estado ENVIADA" });
       return;
     }
 
     if (!rejectReason.trim()) {
-      alert("Debe proporcionar un motivo para rechazar la cotización");
+      setToast({ severity: "warning", msg: "Debe proporcionar un motivo para rechazar la cotización" });
       return;
     }
 
     try {
       setRejectLoading(true);
-      const token =
-        localStorage.getItem("accessToken") || localStorage.getItem("token");
-      if (!token) throw new Error("Sesión expirada");
-
-      const res = await fetch(`/api/quotes/${rejectRow.id}/reject`, {
+      const res = await authFetch(`/api/quotes/${rejectRow.id}/reject`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: rejectReason }),
       });
 
       if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.error || `Error ${res.status}`);
+        throw new Error(await parseApiError(res));
       }
 
-      // Esperar 5 segundos antes de cerrar y actualizar
-      await new Promise(resolve => setTimeout(resolve, 5000));
-
       setRejectOpen(false);
+      setToast({ severity: "success", msg: "Cotización rechazada." });
       fetchData(); // Refrescar la tabla
-    } catch (e: any) {
-      alert(e?.message || "No se pudo rechazar la cotización.");
+    } catch (e: unknown) {
+      setToast({ severity: "error", msg: getErrorMessage(e) || "No se pudo rechazar la cotización." });
     } finally {
       setRejectLoading(false);
     }
@@ -648,6 +613,7 @@ export default function HistorialCotizaciones() {
                             size="small"
                             color="success"
                             title="Aprobar cotización"
+                            aria-label="Aprobar cotización"
                             onClick={() => handleOpenApprove(row)}
                           >
                             <CheckCircleIcon fontSize="small" />
@@ -657,6 +623,7 @@ export default function HistorialCotizaciones() {
                             size="small"
                             color="error"
                             title="Rechazar cotización"
+                            aria-label="Rechazar cotización"
                             onClick={() => handleOpenReject(row)}
                           >
                             <CancelIcon fontSize="small" />
@@ -668,6 +635,7 @@ export default function HistorialCotizaciones() {
                         size="small"
                         color="default"
                         title="Editar"
+                        aria-label="Editar"
                         onClick={() => nav(`/cotizaciones/${row.id}/editar`)}
                       >
                         <EditIcon fontSize="small" />
@@ -677,6 +645,7 @@ export default function HistorialCotizaciones() {
                         size="small"
                         color="secondary"
                         title="Editar vigencia"
+                        aria-label="Editar vigencia"
                         onClick={() => handleOpenVigencia(row)}
                       >
                         <EventIcon fontSize="small" />
@@ -937,6 +906,19 @@ export default function HistorialCotizaciones() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Snackbar
+        open={!!toast}
+        autoHideDuration={5000}
+        onClose={() => setToast(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        {toast ? (
+          <Alert severity={toast.severity} onClose={() => setToast(null)} variant="filled">
+            {toast.msg}
+          </Alert>
+        ) : undefined}
+      </Snackbar>
     </AppLayout>
   );
 }

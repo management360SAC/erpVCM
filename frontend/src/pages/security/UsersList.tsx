@@ -33,6 +33,7 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import RefreshIcon from "@mui/icons-material/Refresh";
 
 import AppLayout from "../../layout/AppLayout";
+import { getAccessToken } from "../../apis/http";
 import { getUsers, type UserResponse } from "../../apis/user";
 
 // --- Compatibilidad: el backend puede mandar (nombre, rol) o (name, role).
@@ -98,7 +99,7 @@ export default function UsersList() {
 
     // Si no hay token, enviamos a /login
     const token =
-      localStorage.getItem("accessToken") || localStorage.getItem("token");
+      getAccessToken();
     if (!token) {
       nav("/login");
       return;

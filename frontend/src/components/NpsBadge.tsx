@@ -11,8 +11,8 @@ export default function NpsBadge({ label }: { label: NpsLabel }) {
   const isPromoter = norm === "promoter" || norm === "promotor";
   const isPassive  = norm === "passive"  || norm === "pasivo";
 
-  const color = isPromoter ? "success" : isPassive ? "default" : "error";
+  const color: "success" | "default" | "error" = isPromoter ? "success" : isPassive ? "default" : "error";
   const text  = isPromoter ? "Promotor" : isPassive ? "Pasivo" : "Detractor";
 
-  return <Chip size="small" color={color as any} label={text} />;
+  return <Chip size="small" color={color} label={text} />;
 }

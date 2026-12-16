@@ -5,6 +5,7 @@ import {
   Grid, Paper, Stack, Typography
 } from "@mui/material";
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 import { LineChart, Line, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
 
 type KpiSummary = {
@@ -26,12 +27,10 @@ type KpisResp = {
 const PEN = (v: number) =>
   `S/ ${Number(v || 0).toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const PCT = (v: number) => `${(Number(v || 0) * 100).toFixed(1)}%`;
-const msg = async (r: Response) => { try { const j=await r.json(); return j?.message || r.statusText; } catch { return r.statusText; } };
 
 async function fetchKpis(): Promise<KpisResp> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const r = await fetch(`/api/analytics/kpis`, { headers: { Authorization: `Bearer ${token}` } });
-  if (!r.ok) throw new Error(await msg(r));
+  const r = await authFetch(`/api/analytics/kpis`);
+  if (!r.ok) throw new Error(await parseApiError(r));
   return r.json();
 }
 
@@ -40,23 +39,27 @@ export default function KPIsTableros() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  async function load() {
+  async function load(isStale: () => boolean = () => false) {
     try {
       setLoading(true);
       setErrorMsg("");
       const d = await fetchKpis();
+      if (isStale()) return;
       setData(d);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudieron cargar los KPIs");
+    } catch (e: unknown) {
+      if (isStale()) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudieron cargar los KPIs");
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }
 
   useEffect(() => {
     document.title = "KPIs y Tableros";
-    if (!localStorage.getItem("accessToken") && !localStorage.getItem("token")) return;
-    load();
+    if (!getAccessToken()) return;
+    let cancelled = false;
+    load(() => cancelled);
+    return () => { cancelled = true; };
   }, []);
 
   const s = data?.summary;
@@ -72,7 +75,7 @@ export default function KPIsTableros() {
               <Typography color="text.primary">KPIs</Typography>
             </Breadcrumbs>
           </Box>
-          <Avatar src="/marca-secundaria.png" sx={{ width: 72, height: 72 }} />
+          <Avatar src="/marca-secundaria.png" alt="Marca VCM" sx={{ width: 72, height: 72 }} />
         </Stack>
       </Paper>
 

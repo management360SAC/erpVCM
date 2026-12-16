@@ -19,5 +19,9 @@ export default tseslint.config([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      // Evitar logs sueltos (pueden filtrar datos); error/warn siguen permitidos.
+      'no-console': ['warn', { allow: ['error', 'warn'] }],
+    },
   },
 ])

@@ -22,6 +22,7 @@ import SaveIcon from "@mui/icons-material/Save";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 
 import AppLayout from "../../layout/AppLayout";
+import { getAccessToken } from "../../apis/http";
 import {
   createClient,
   getClient,
@@ -57,7 +58,7 @@ export default function ClientForm() {
     document.title = isEdit ? "Editar Cliente" : "Nuevo Cliente";
 
     const token =
-      localStorage.getItem("accessToken") || localStorage.getItem("token");
+      getAccessToken();
     if (!token) return nav("/login");
 
     const fetch = async () => {

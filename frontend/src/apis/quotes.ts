@@ -1,25 +1,7 @@
 // src/apis/quotes.ts
-import axios from 'axios';
+import { http, getErrorMessage } from './http';
 
-const API_BASE_URL = '/api';
-
-// Obtener token de autenticación
-const getAuthToken = () => {
-  return localStorage.getItem('accessToken') || localStorage.getItem('token');
-};
-
-// Configuración base de axios con autenticación
-const axiosInstance = axios.create({
-  baseURL: API_BASE_URL,
-});
-
-axiosInstance.interceptors.request.use((config) => {
-  const token = getAuthToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+const axiosInstance = http;
 
 // ==================== TIPOS ====================
 export interface QuoteItem {
@@ -149,25 +131,12 @@ export async function sendQuoteEmail(
   // ✅ Agregar el archivo PDF
   formData.append('file', pdfBlob, filename);
 
-  const token = getAuthToken();
-
-  // ✅ Usar fetch para mejor control del multipart/form-data
-  const response = await fetch(`${API_BASE_URL}/quotes/email`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      // ❌ NO incluir Content-Type - el navegador lo configura automáticamente
-    },
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const error = await response.json();
-    console.error('Error al enviar cotización:', error);
-    throw new Error(JSON.stringify(error));
+  try {
+    const response = await http.post('/quotes/email', formData);
+    return response.data;
+  } catch (e) {
+    throw new Error(getErrorMessage(e));
   }
-
-  return response.json();
 }
 
 /**
@@ -185,23 +154,12 @@ export async function sendQuickQuoteEmail(
   formData.append('data', JSON.stringify(payload));
   formData.append('file', pdfBlob, filename);
 
-  const token = getAuthToken();
-
-  const response = await fetch(`${API_BASE_URL}/quotes/quick/email`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-    },
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const error = await response.json();
-    console.error('Error al enviar cotización rápida:', error);
-    throw new Error(JSON.stringify(error));
+  try {
+    const response = await http.post('/quotes/quick/email', formData);
+    return response.data;
+  } catch (e) {
+    throw new Error(getErrorMessage(e));
   }
-
-  return response.json();
 }
 
 /**

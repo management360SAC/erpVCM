@@ -6,6 +6,7 @@ import {
   TextField, Tooltip, Typography, IconButton,
 } from "@mui/material";
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getErrorMessage, parseApiError } from "../../apis/http";
 import WebAssetOutlinedIcon from "@mui/icons-material/WebAssetOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import RefreshIcon from "@mui/icons-material/Refresh";
@@ -21,24 +22,19 @@ type Landing = {
 };
 
 async function listLandings(): Promise<Landing[]> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/marketing/landings`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error(await res.text());
+  const res = await authFetch(`/api/marketing/landings`);
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
 async function createLanding(name: string): Promise<void> {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("token");
-  const res = await fetch(`/api/marketing/landings`, {
+  const res = await authFetch(`/api/marketing/landings`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error || "No se pudo crear la landing.");
+    throw new Error((await parseApiError(res)) || "No se pudo crear la landing.");
   }
 }
 
@@ -56,11 +52,11 @@ function NuevaLandingModal({ open, onClose, onCreated }: { open: boolean; onClos
     try {
       setSaving(true);
       setErrorMsg("");
-      await createLanding(name);
+      await createLanding(name.trim());
       onCreated();
       onClose();
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudo crear la landing.");
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || "No se pudo crear la landing.");
     } finally {
       setSaving(false);
     }
@@ -109,8 +105,8 @@ export default function LandingsForm() {
       setLoading(true); setErrorMsg("");
       const data = await listLandings();
       setRows(data);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudieron cargar las landings");
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || "No se pudieron cargar las landings");
       setRows([]);
     } finally {
       setLoading(false);
@@ -140,7 +136,7 @@ export default function LandingsForm() {
               <Typography color="text.primary">Landings</Typography>
             </Breadcrumbs>
           </Box>
-          <Avatar src="/marca-secundaria.png" sx={{ width: 72, height: 72 }} />
+          <Avatar src="/marca-secundaria.png" alt="Marca VCM" sx={{ width: 72, height: 72 }} />
         </Stack>
       </Paper>
 
@@ -184,7 +180,7 @@ export default function LandingsForm() {
                       {webhookPath(r.slug)}
                     </Typography>
                     <Tooltip title={copiedSlug === r.slug ? "¡Copiado!" : "Copiar URL completa"}>
-                      <IconButton size="small" onClick={() => copyPath(r.slug)}>
+                      <IconButton size="small" aria-label="Copiar URL del webhook" onClick={() => copyPath(r.slug)}>
                         <ContentCopyOutlinedIcon fontSize="inherit" />
                       </IconButton>
                     </Tooltip>

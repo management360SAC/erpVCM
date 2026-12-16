@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import AppLayout from '../../layout/AppLayout'
+import { getAccessToken } from '../../apis/http'
 import {
   Alert, Avatar, Backdrop, Box, Breadcrumbs, Button, Chip, CircularProgress,
   Dialog, DialogActions, DialogContent, DialogTitle, Divider, Grid, MenuItem,
@@ -24,7 +25,7 @@ export default function UserNew() {
 
   // asegura sesión
   const token = useMemo(
-    () => localStorage.getItem('accessToken') || localStorage.getItem('token'),
+    () => getAccessToken(),
     []
   )
   if (!token) { nav('/login'); return null }

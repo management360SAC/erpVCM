@@ -1,15 +1,5 @@
 // src/apis/remindersApi.ts
-import axios from "axios";
-
-const api = axios.create({
-  baseURL: "/api",
-});
-
-api.interceptors.request.use((cfg) => {
-  const token = localStorage.getItem("token");
-  if (token) cfg.headers.Authorization = `Bearer ${token}`;
-  return cfg;
-});
+import { http as api } from "./http";
 
 // Types
 export type RepeatEvery = "NONE" | "DAILY" | "WEEKLY" | "MONTHLY";

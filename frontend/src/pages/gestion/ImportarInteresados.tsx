@@ -25,6 +25,7 @@ import InfoIcon from "@mui/icons-material/Info";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import AppLayout from "../../layout/AppLayout";
+import { getErrorMessage } from "../../apis/http";
 import {
   ejecutarImport,
   previewImport,
@@ -40,6 +41,9 @@ const STAGE_LABELS: Record<string, { label: string; color: "default" | "warning"
   PROSPECTO:       { label: "Prospecto",         color: "default" },
 };
 
+const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+const ALLOWED_EXT = /\.(xlsx|xls)$/i;
+
 export default function ImportarInteresados() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile]       = useState<File | null>(null);
@@ -52,10 +56,22 @@ export default function ImportarInteresados() {
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0] ?? null;
-    setFile(f);
     setPreview(null);
     setResult(null);
     setError(null);
+    if (f && !ALLOWED_EXT.test(f.name)) {
+      setFile(null);
+      setError("El archivo debe ser un Excel (.xlsx o .xls).");
+      e.target.value = "";
+      return;
+    }
+    if (f && f.size > MAX_IMPORT_BYTES) {
+      setFile(null);
+      setError("El archivo no debe superar 10 MB.");
+      e.target.value = "";
+      return;
+    }
+    setFile(f);
   };
 
   const handlePreview = async () => {
@@ -66,8 +82,8 @@ export default function ImportarInteresados() {
       const data = await previewImport(file);
       setPreview(data);
       setResult(null);
-    } catch (e: any) {
-      setError(e.response?.data?.error ?? "Error al leer el archivo");
+    } catch (e: unknown) {
+      setError(getErrorMessage(e) || "Error al leer el archivo");
     } finally {
       setLoading(false);
     }
@@ -80,8 +96,8 @@ export default function ImportarInteresados() {
     try {
       const data = await ejecutarImport(file);
       setResult(data);
-    } catch (e: any) {
-      setError(e.response?.data?.error ?? "Error durante la importación");
+    } catch (e: unknown) {
+      setError(getErrorMessage(e) || "Error durante la importación");
     } finally {
       setLoading(false);
     }
@@ -202,7 +218,7 @@ export default function ImportarInteresados() {
                     Columnas del Excel que NO se importan ({preview.columnasNoImportadas.length})
                   </Typography>
                 </Stack>
-                <IconButton size="small">
+                <IconButton size="small" aria-label="Mostrar u ocultar columnas ignoradas">
                   {expandIgnorados ? <ExpandLessIcon /> : <ExpandMoreIcon />}
                 </IconButton>
               </Stack>
@@ -355,7 +371,7 @@ export default function ImportarInteresados() {
               <Typography variant="subtitle2" fontWeight={700}>
                 Ver detalle por fila
               </Typography>
-              <IconButton size="small">
+              <IconButton size="small" aria-label="Mostrar u ocultar detalle por fila">
                 {expandDetalle ? <ExpandLessIcon /> : <ExpandMoreIcon />}
               </IconButton>
             </Stack>

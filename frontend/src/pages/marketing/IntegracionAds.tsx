@@ -8,6 +8,10 @@ import {
   Chip,
   CircularProgress,
   Collapse,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   IconButton,
   InputAdornment,
@@ -18,6 +22,7 @@ import {
   Typography,
 } from "@mui/material";
 import AppLayout from "../../layout/AppLayout";
+import { getErrorMessage } from "../../apis/http";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import LinkOffIcon from "@mui/icons-material/LinkOff";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
@@ -41,13 +46,14 @@ export default function IntegracionAds() {
   const [success, setSuccess] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const [pageId, setPageId] = useState("");
   const [pageName, setPageName] = useState("");
   const [pageToken, setPageToken] = useState("");
   const [verifyToken, setVerifyToken] = useState("");
 
-  const baseUrl = import.meta.env.VITE_API_BASE?.replace("/api", "") || "http://95.216.168.66:8080";
+  const baseUrl = import.meta.env.VITE_API_BASE?.replace("/api", "") || window.location.origin;
   const webhookUrl = `${baseUrl}/api/webhooks/meta`;
 
   async function load() {
@@ -57,8 +63,8 @@ export default function IntegracionAds() {
       const data = await getMetaStatus();
       setIntegration(data);
       if (data.verifyToken) setVerifyToken(data.verifyToken);
-    } catch {
-      setError("No se pudo cargar el estado de la integración.");
+    } catch (e: unknown) {
+      setError(getErrorMessage(e) || "No se pudo cargar el estado de la integración.");
     } finally {
       setLoading(false);
     }
@@ -79,30 +85,36 @@ export default function IntegracionAds() {
       setError("");
       const data = await connectMeta({ pageId, pageName, pageAccessToken: pageToken, verifyToken });
       setIntegration(data);
+      setPageToken(""); // no conservar el token de página en memoria tras conectar
       setShowForm(false);
       setSuccess("Integración con Meta conectada correctamente.");
-    } catch {
-      setError("No se pudo conectar con Meta. Verifica los datos.");
+    } catch (e: unknown) {
+      setError(getErrorMessage(e) || "No se pudo conectar con Meta. Verifica los datos.");
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDisconnect() {
-    if (!confirm("¿Desconectar la integración con Meta?")) return;
+    setConfirmDisconnect(false);
     try {
       await disconnectMeta();
-      setIntegration((prev) => prev ? { ...prev, status: "DISCONNECTED", pageAccessToken: null } as any : prev);
+      setIntegration((prev) => (prev ? { ...prev, status: "DISCONNECTED" } : prev));
+      setPageToken("");
       setSuccess("Integración desconectada.");
-    } catch {
-      setError("No se pudo desconectar.");
+    } catch (e: unknown) {
+      setError(getErrorMessage(e) || "No se pudo desconectar.");
     }
   }
 
   function copyWebhook() {
-    navigator.clipboard.writeText(webhookUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    navigator.clipboard
+      ?.writeText(webhookUrl)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => setError("No se pudo copiar la URL al portapapeles."));
   }
 
   const isConnected = integration?.status === "CONNECTED";
@@ -175,7 +187,7 @@ export default function IntegracionAds() {
               </Stack>
 
               <Stack direction="row" spacing={1}>
-                <IconButton onClick={load} size="small">
+                <IconButton onClick={load} size="small" aria-label="Actualizar estado">
                   <RefreshIcon />
                 </IconButton>
                 {isConnected ? (
@@ -184,7 +196,7 @@ export default function IntegracionAds() {
                     color="error"
                     size="small"
                     startIcon={<LinkOffIcon />}
-                    onClick={handleDisconnect}
+                    onClick={() => setConfirmDisconnect(true)}
                   >
                     Desconectar
                   </Button>
@@ -281,7 +293,7 @@ export default function IntegracionAds() {
                 endAdornment: (
                   <InputAdornment position="end">
                     <Tooltip title={copied ? "¡Copiado!" : "Copiar"}>
-                      <IconButton size="small" onClick={copyWebhook}>
+                      <IconButton size="small" aria-label="Copiar URL del webhook" onClick={copyWebhook}>
                         <ContentCopyIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
@@ -334,6 +346,17 @@ export default function IntegracionAds() {
           </Paper>
         </Stack>
       )}
+
+      <Dialog open={confirmDisconnect} onClose={() => setConfirmDisconnect(false)}>
+        <DialogTitle>Desconectar Meta</DialogTitle>
+        <DialogContent>
+          <Typography>¿Desconectar la integración con Meta? Dejarás de recibir leads de tus anuncios.</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmDisconnect(false)}>Cancelar</Button>
+          <Button color="error" variant="contained" onClick={handleDisconnect}>Desconectar</Button>
+        </DialogActions>
+      </Dialog>
     </AppLayout>
   );
 }

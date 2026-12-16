@@ -1,5 +1,5 @@
 // src/pages/gestion/Pagos.tsx
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Avatar,
@@ -50,39 +50,35 @@ import EditNoteIcon      from "@mui/icons-material/EditNote";
 import HistoryIcon       from "@mui/icons-material/History";
 
 import AppLayout from "../../layout/AppLayout";
+import { authFetch, getAccessToken, getErrorMessage, parseApiError } from "../../apis/http";
 
 // =====================================================================
 // API helpers
 // =====================================================================
 
-const getToken = () =>
-  localStorage.getItem("accessToken") || localStorage.getItem("token");
-
 async function listPayments(page = 0, size = 20) {
-  const res = await fetch(`/api/billing/payments?page=${page}&size=${size}`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
+  const res = await authFetch(`/api/billing/payments?page=${page}&size=${size}`, {
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
 async function ensureOpenInvoice(contractedServiceId: number) {
-  const res = await fetch(`/api/billing/invoices/ensure-open`, {
+  const res = await authFetch(`/api/billing/invoices/ensure-open`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${getToken()}`, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contractedServiceId }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json() as Promise<{
     id: number; number: string; total: number; paid: number; balance: number; status: string;
   }>;
 }
 
 async function getPaymentsByInvoice(invoiceId: number) {
-  const res = await fetch(`/api/billing/payments/by-invoice/${invoiceId}`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
+  const res = await authFetch(`/api/billing/payments/by-invoice/${invoiceId}`, {
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json() as Promise<{
     invoiceId: number; invoiceNumber: string;
     total: number; paid: number; balance: number; status: string;
@@ -102,12 +98,11 @@ async function createPaymentMultipart(payload: {
     notes: payload.notes || "",
   })], { type: "application/json" }));
   if (payload.file) fd.append("file", payload.file);
-  const res = await fetch(`/api/billing/payments`, {
+  const res = await authFetch(`/api/billing/payments`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${getToken()}` },
     body: fd,
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
@@ -124,20 +119,18 @@ async function correctPaymentMultipart(paymentId: number, payload: {
     correctionReason: payload.correctionReason,
   })], { type: "application/json" }));
   if (payload.file) fd.append("file", payload.file);
-  const res = await fetch(`/api/billing/payments/${paymentId}/correct`, {
+  const res = await authFetch(`/api/billing/payments/${paymentId}/correct`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${getToken()}` },
     body: fd,
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.json();
 }
 
 async function getPaymentFile(id: number): Promise<Blob> {
-  const res = await fetch(`/api/billing/payments/${id}/file`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
+  const res = await authFetch(`/api/billing/payments/${id}/file`, {
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await parseApiError(res));
   return res.blob();
 }
 
@@ -179,12 +172,34 @@ type PageResp<T> = { content: T[]; totalElements: number; number: number; size: 
 const PEN = (v: number) =>
   `S/ ${Number(v || 0).toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+// 'YYYY-MM-DD' se interpreta como fecha local (no UTC) para no mostrar el día anterior en Lima
+const parseDateLocal = (d: string): Date => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(d);
+};
+
 const fmtDateTime = (d?: string | null) => {
   if (!d) return "—";
+  const dt = parseDateLocal(d);
+  if (Number.isNaN(dt.getTime())) return "—";
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(d);
   return new Intl.DateTimeFormat("es-PE", {
     year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit",
-  }).format(new Date(d));
+    ...(dateOnly ? {} : { hour: "2-digit", minute: "2-digit" }),
+  }).format(dt);
+};
+
+// Montos en céntimos enteros (evita errores de coma flotante)
+const toCents = (v: number | string): number => Math.round((Number(v) || 0) * 100);
+const round2 = (v: number | string): number => toCents(v) / 100;
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_FILE_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+/** Devuelve un mensaje de error si el comprobante no es válido, o null si está bien. */
+const validateReceipt = (f: File): string | null => {
+  if (!ALLOWED_FILE_TYPES.includes(f.type)) return "El comprobante debe ser PDF, JPG, PNG o WEBP.";
+  if (f.size > MAX_FILE_BYTES) return "El comprobante no debe superar 5 MB.";
+  return null;
 };
 
 const METHODS = ["EFECTIVO", "TRANSFERENCIA", "TARJETA", "YAPE", "PLIN"];
@@ -198,7 +213,7 @@ const paymentStatusChip = (status?: string) => {
   return null;
 };
 
-const invStatusColor = (s?: string) => {
+const invStatusColor = (s?: string): "success" | "warning" | "default" => {
   if (s === "PAGADA_TOTAL")   return "success";
   if (s === "PAGADA_PARCIAL") return "warning";
   return "default";
@@ -225,23 +240,27 @@ export default function Pagos() {
     return () => clearTimeout(t);
   }, [q]);
 
+  const fetchSeq = useRef(0);
   const fetchData = async () => {
+    const seq = ++fetchSeq.current;
     try {
       setLoading(true); setErrorMsg("");
       const data: PageResp<Payment> = await listPayments(page, rowsPerPage);
+      if (seq !== fetchSeq.current) return;
       setRows(data.content || []);
       setTotalElements(data.totalElements || 0);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "No se pudo cargar pagos");
+    } catch (e: unknown) {
+      if (seq !== fetchSeq.current) return;
+      setErrorMsg(getErrorMessage(e) || "No se pudo cargar pagos");
       setRows([]); setTotalElements(0);
-    } finally { setLoading(false); }
+    } finally { if (seq === fetchSeq.current) setLoading(false); }
   };
 
   useEffect(() => {
     document.title = "Pagos";
-    const token = getToken();
-    if (!token) return;
+    if (!getAccessToken()) return;
     fetchData();
+    return () => { fetchSeq.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, rowsPerPage]);
 
@@ -287,21 +306,30 @@ export default function Pagos() {
     return () => { cancelled = true; };
   }, [form.invoiceId, openCreate]);
 
-  const canSubmit = Number(form.invoiceId) > 0 && Number(form.amount) > 0 && !submitting;
+  const amountCents = toCents(form.amount);
+  const exceedsBalance = !!invSummary && amountCents > toCents(invSummary.balance);
+  const amountError =
+    form.amount !== "" && amountCents <= 0
+      ? "El importe debe ser mayor a 0."
+      : exceedsBalance && invSummary
+        ? `El importe no puede superar el saldo pendiente (${PEN(invSummary.balance)}).`
+        : "";
+  const canSubmit =
+    Number(form.invoiceId) > 0 && amountCents > 0 && !exceedsBalance && !submitting;
 
   async function handleCreate() {
     try {
       if (!canSubmit) return;
       setSubmitting(true); setCreateError("");
       await createPaymentMultipart({
-        invoiceId: Number(form.invoiceId), amount: Number(form.amount),
+        invoiceId: Number(form.invoiceId), amount: round2(form.amount),
         method: form.method, refCode: form.refCode, notes: form.notes, file: form.file,
       });
       setOpenCreate(false);
       setForm({ invoiceId: "", amount: "", method: "TRANSFERENCIA", refCode: "", notes: "", file: null });
       setPage(0); fetchData(); loadPending();
-    } catch (e: any) {
-      setCreateError(e?.message || "No se pudo registrar el pago");
+    } catch (e: unknown) {
+      setCreateError(getErrorMessage(e) || "No se pudo registrar el pago");
     } finally { setSubmitting(false); }
   }
 
@@ -321,19 +349,21 @@ export default function Pagos() {
 
   useEffect(() => {
     let objectUrl: string | null = null;
+    let cancelled = false;
     const load = async () => {
       if (!viewerOpen || !viewerPayment) return;
       setViewerLoading(true); setViewerError(null); setViewerUrl(null);
       try {
         const blob = await getPaymentFile(viewerPayment.id);
+        if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
         setViewerUrl(objectUrl);
-      } catch (e: any) {
-        setViewerError("No se pudo cargar el comprobante.");
-      } finally { setViewerLoading(false); }
+      } catch {
+        if (!cancelled) setViewerError("No se pudo cargar el comprobante.");
+      } finally { if (!cancelled) setViewerLoading(false); }
     };
     load();
-    return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [viewerOpen, viewerPayment]);
 
   const isImageViewer = !!viewerPayment?.contentType?.toLowerCase().startsWith("image/");
@@ -343,16 +373,19 @@ export default function Pagos() {
   const [histData, setHistData]           = useState<{ summary: InvoiceSummary; payments: Payment[] } | null>(null);
   const [histLoading, setHistLoading]     = useState(false);
 
+  const histSeq = useRef(0);
   async function openHistory(invoiceId: number) {
+    const seq = ++histSeq.current;
     setHistOpen(true); setHistData(null); setHistLoading(true);
     try {
       const d = await getPaymentsByInvoice(invoiceId);
+      if (seq !== histSeq.current) return;
       setHistData({
         summary: { id: d.invoiceId, number: d.invoiceNumber, total: d.total, paid: d.paid, balance: d.balance, status: d.status },
         payments: d.payments || [],
       });
     } catch { /* noop */ }
-    finally { setHistLoading(false); }
+    finally { if (seq === histSeq.current) setHistLoading(false); }
   }
 
   // ── Corrección de pago ──
@@ -380,21 +413,21 @@ export default function Pagos() {
       setCorrError("El motivo de corrección es obligatorio.");
       return;
     }
-    if (Number(corrForm.amount) <= 0) {
+    if (toCents(corrForm.amount) <= 0) {
       setCorrError("El importe corregido debe ser mayor a 0.");
       return;
     }
     try {
       setCorrSubmitting(true); setCorrError("");
       await correctPaymentMultipart(corrTarget.id, {
-        amount: Number(corrForm.amount), method: corrForm.method,
+        amount: round2(corrForm.amount), method: corrForm.method,
         refCode: corrForm.refCode, notes: corrForm.notes,
         correctionReason: corrForm.correctionReason, file: corrForm.file,
       });
       setCorrTarget(null);
       setPage(0); fetchData(); loadPending();
-    } catch (e: any) {
-      setCorrError(e?.message || "No se pudo corregir el pago");
+    } catch (e: unknown) {
+      setCorrError(getErrorMessage(e) || "No se pudo corregir el pago");
     } finally { setCorrSubmitting(false); }
   }
 
@@ -406,9 +439,7 @@ export default function Pagos() {
 
   async function loadPending() {
     try {
-      const r = await fetch(`/api/notifications/pending-collection?orgId=1`, {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
+      const r = await authFetch(`/api/notifications/pending-collection?orgId=1`);
       if (!r.ok) return;
       const j = await r.json();
       setPendingCount(j.count || 0);
@@ -426,11 +457,11 @@ export default function Pagos() {
         ...f,
         invoiceId: String(inv.id),
         // Pre-rellenar con el saldo pendiente (no el total)
-        amount: String(inv.balance > 0 ? inv.balance : inv.total || ""),
+        amount: String(inv.balance > 0 ? round2(inv.balance) : round2(inv.total) || ""),
       }));
       setOpenCreate(true);
-    } catch (e: any) {
-      alert(e?.message || "No se pudo asegurar la factura");
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e) || "No se pudo asegurar la factura");
     }
   }
 
@@ -449,7 +480,7 @@ export default function Pagos() {
               <Typography color="text.primary">Pagos</Typography>
             </Breadcrumbs>
           </Box>
-          <Avatar src="/marca-secundaria.png" sx={{ width: 72, height: 72 }} />
+          <Avatar src="/marca-secundaria.png" alt="Marca VCM" sx={{ width: 72, height: 72 }} />
         </Stack>
       </Paper>
 
@@ -597,7 +628,7 @@ export default function Pagos() {
 
                   <TableCell align="center">
                     {r.filePath ? (
-                      <IconButton color="primary" size="small" title="Ver comprobante"
+                      <IconButton color="primary" size="small" title="Ver comprobante" aria-label="Ver comprobante"
                         onClick={() => { setZoom(1); setViewerPayment(r); setViewerOpen(true); }}>
                         <VisibilityIcon />
                       </IconButton>
@@ -609,13 +640,13 @@ export default function Pagos() {
                   <TableCell align="center">
                     <Stack direction="row" spacing={0.5} justifyContent="center">
                       <Tooltip title="Ver historial de pagos de esta factura">
-                        <IconButton size="small" onClick={() => openHistory(r.invoiceId)}>
+                        <IconButton size="small" aria-label="Ver historial de pagos" onClick={() => openHistory(r.invoiceId)}>
                           <HistoryIcon fontSize="small" />
                         </IconButton>
                       </Tooltip>
                       {(!r.status || r.status === "VALIDO") && (
                         <Tooltip title="Corregir pago incorrecto">
-                          <IconButton size="small" color="warning" onClick={() => openCorrection(r)}>
+                          <IconButton size="small" color="warning" aria-label="Corregir pago" onClick={() => openCorrection(r)}>
                             <EditNoteIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
@@ -667,7 +698,7 @@ export default function Pagos() {
                       <Typography variant="subtitle2" fontWeight={700}>
                         Factura {invSummary.number}
                       </Typography>
-                      <Chip size="small" label={invSummary.status} color={invStatusColor(invSummary.status) as any} />
+                      <Chip size="small" label={invSummary.status} color={invStatusColor(invSummary.status)} />
                     </Stack>
                     <Stack direction="row" spacing={3}>
                       <Box>
@@ -738,7 +769,9 @@ export default function Pagos() {
             <TextField label="Importe del abono (S/)" type="number" value={form.amount}
               onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
               fullWidth required inputProps={{ step: "0.01", min: "0.01" }}
+              error={!!amountError}
               helperText={
+                amountError ? amountError :
                 invSummary && invSummary.balance > 0
                   ? `Saldo pendiente: ${PEN(invSummary.balance)}. Puedes pagar un adelanto menor.`
                   : "Ingresa el importe que se paga ahora."
@@ -762,8 +795,17 @@ export default function Pagos() {
 
             <Button variant="outlined" component="label" startIcon={<UploadFileIcon />}>
               {form.file ? form.file.name : "Adjuntar comprobante (PDF/JPG/PNG)"}
-              <input hidden type="file" accept="application/pdf,image/*"
-                onChange={(e) => setForm((f) => ({ ...f, file: e.target.files?.[0] || null }))} />
+              <input hidden type="file" accept="application/pdf,image/jpeg,image/png,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  e.target.value = "";
+                  if (file) {
+                    const err = validateReceipt(file);
+                    if (err) { setCreateError(err); return; }
+                  }
+                  setCreateError("");
+                  setForm((f) => ({ ...f, file }));
+                }} />
             </Button>
 
             {createError && <Alert severity="error">{createError}</Alert>}
@@ -799,7 +841,7 @@ export default function Pagos() {
                     Factura {histData.summary.number}
                   </Typography>
                   <Chip size="small" label={histData.summary.status}
-                    color={invStatusColor(histData.summary.status) as any} />
+                    color={invStatusColor(histData.summary.status)} />
                 </Stack>
                 <Stack direction="row" spacing={3}>
                   <Box>
@@ -947,8 +989,17 @@ export default function Pagos() {
 
             <Button variant="outlined" component="label" startIcon={<UploadFileIcon />}>
               {corrForm.file ? corrForm.file.name : "Adjuntar nuevo comprobante (opcional)"}
-              <input hidden type="file" accept="application/pdf,image/*"
-                onChange={(e) => setCorrForm((f) => ({ ...f, file: e.target.files?.[0] || null }))} />
+              <input hidden type="file" accept="application/pdf,image/jpeg,image/png,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  e.target.value = "";
+                  if (file) {
+                    const err = validateReceipt(file);
+                    if (err) { setCorrError(err); return; }
+                  }
+                  setCorrError("");
+                  setCorrForm((f) => ({ ...f, file }));
+                }} />
             </Button>
 
             {corrError && <Alert severity="error">{corrError}</Alert>}
@@ -1000,8 +1051,8 @@ export default function Pagos() {
         <DialogActions>
           {viewerUrl && isImageViewer && !viewerLoading && !viewerError && (
             <>
-              <IconButton onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} title="Alejar"><ZoomOutIcon /></IconButton>
-              <IconButton onClick={() => setZoom((z) => Math.min(3, z + 0.25))} title="Acercar"><ZoomInIcon /></IconButton>
+              <IconButton onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} title="Alejar" aria-label="Alejar"><ZoomOutIcon /></IconButton>
+              <IconButton onClick={() => setZoom((z) => Math.min(3, z + 0.25))} title="Acercar" aria-label="Acercar"><ZoomInIcon /></IconButton>
             </>
           )}
           <Box sx={{ flex: 0.6 }} />
