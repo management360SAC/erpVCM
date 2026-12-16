@@ -14,21 +14,25 @@ public interface NpsResponseRepository extends JpaRepository<NpsResponse, Intege
 
     @Query("SELECT r FROM NpsResponse r " +
            "WHERE r.createdAt BETWEEN :from AND :to " +
+           "AND r.clientService.client.orgId = :orgId " +
            "AND (:serviceId IS NULL OR r.clientService.service.id = :serviceId) " +
            "ORDER BY r.createdAt DESC")
     Page<NpsResponse> findByPeriod(
             @Param("from") LocalDateTime from,
             @Param("to") LocalDateTime to,
             @Param("serviceId") Integer serviceId,
+            @Param("orgId") Integer orgId,
             Pageable pageable
     );
 
     @Query("SELECT r FROM NpsResponse r " +
            "WHERE r.createdAt BETWEEN :from AND :to " +
+           "AND r.clientService.client.orgId = :orgId " +
            "AND (:serviceId IS NULL OR r.clientService.service.id = :serviceId)")
     List<NpsResponse> findAllByPeriod(
             @Param("from") LocalDateTime from,
             @Param("to") LocalDateTime to,
-            @Param("serviceId") Integer serviceId
+            @Param("serviceId") Integer serviceId,
+            @Param("orgId") Integer orgId
     );
 }

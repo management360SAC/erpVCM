@@ -6,12 +6,17 @@ import com.vcm.crm.dto.UserDtos.UpdateUserRequest;
 import com.vcm.crm.dto.UserDtos.UserResponse;
 import com.vcm.crm.entity.Usuario;
 import com.vcm.crm.repository.UsuarioRepository;
+import com.vcm.crm.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import javax.persistence.EntityNotFoundException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -20,31 +25,69 @@ public class UserServiceImpl implements UserService {
 
   private final UsuarioRepository usuarioRepository;
   private final PasswordEncoder passwordEncoder;
+  private final CurrentUser currentUser;
+
+  private static final int MIN_PASSWORD_LENGTH = 8;
+
+  /** Roles existentes en el sistema (db/mysql-init + roles que ofrece el frontend). */
+  private static final Set<String> ALLOWED_ROLES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+      "ADMIN", "MANAGER", "OPERADOR", "USER", "COMERCIAL", "OPERACIONES", "DIRECCION")));
+
+  /** Carga un usuario SOLO si pertenece a la organización de la sesión; si no, "no encontrado". */
+  private Usuario findInOrg(Integer id) {
+    Integer orgId = currentUser.orgId();
+    return usuarioRepository.findById(id)
+        .filter(u -> orgId.equals(u.getOrgId()))
+        .orElseThrow(() -> new EntityNotFoundException("Usuario no encontrado"));
+  }
+
+  private static String normalizeRole(String role) {
+    String r = role.trim().toUpperCase();
+    if (!ALLOWED_ROLES.contains(r)) {
+      throw new IllegalArgumentException("Rol inválido: " + role);
+    }
+    return r;
+  }
+
+  private static void validatePassword(String password) {
+    if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
+      throw new IllegalArgumentException(
+          "La contraseña debe tener al menos " + MIN_PASSWORD_LENGTH + " caracteres");
+    }
+  }
 
   @Override
   public List<UserResponse> list() {
+    Integer orgId = currentUser.orgId();
+    // UsuarioRepository no tiene findByOrgId (fuera de este scope); se filtra en memoria.
     return usuarioRepository.findAll()
         .stream()
+        .filter(u -> orgId.equals(u.getOrgId()))
         .map(this::toResponse)
         .collect(Collectors.toList());
   }
 
   @Override
   public UserResponse get(Integer id) {
-    Usuario u = usuarioRepository.findById(id)
-        .orElseThrow(() -> new EntityNotFoundException("Usuario no encontrado"));
-    return toResponse(u);
+    return toResponse(findInOrg(id));
   }
 
   @Override
   public UserResponse create(CreateUserRequest req) {
+    validatePassword(req.getPassword());
+    String role = (req.getRole() == null || req.getRole().trim().isEmpty())
+        ? "USER" : normalizeRole(req.getRole());
+    if (usuarioRepository.existsByUsername(req.getUsername())) {
+      throw new IllegalStateException("El nombre de usuario ya existe");
+    }
+
     Usuario u = new Usuario();
-    u.setOrgId(req.getOrgId());
+    u.setOrgId(currentUser.orgId()); // nunca el orgId del body
     u.setUsername(req.getUsername());
     u.setNombre(req.getName());
     u.setEmail(req.getEmail());
     u.setPassword(passwordEncoder.encode(req.getPassword()));
-    u.setRol(req.getRole());
+    u.setRol(role);
     u.setIsActive(req.getActive() != null ? req.getActive() : Boolean.TRUE);
 
     // extras
@@ -61,12 +104,15 @@ public class UserServiceImpl implements UserService {
 
   @Override
   public UserResponse update(Integer id, UpdateUserRequest req) {
-    Usuario u = usuarioRepository.findById(id)
-        .orElseThrow(() -> new EntityNotFoundException("Usuario no encontrado"));
+    Usuario u = findInOrg(id);
 
     if (req.getName()        != null) u.setNombre(req.getName());
     if (req.getEmail()       != null) u.setEmail(req.getEmail());
-    if (req.getRole()        != null) u.setRol(req.getRole());
+    if (req.getRole() != null && !req.getRole().trim().isEmpty()) {
+      // Solo se valida contra la whitelist si el rol cambia (no rompe usuarios con roles heredados).
+      boolean sameRole = u.getRol() != null && u.getRol().trim().equalsIgnoreCase(req.getRole().trim());
+      if (!sameRole) u.setRol(normalizeRole(req.getRole()));
+    }
     if (req.getActive()      != null) u.setIsActive(req.getActive());
     if (req.getDireccion()   != null) u.setDireccion(req.getDireccion());
     if (req.getCelular()     != null) u.setCelular(req.getCelular());
@@ -81,12 +127,15 @@ public class UserServiceImpl implements UserService {
 
   @Override
   public void delete(Integer id) {
-    usuarioRepository.deleteById(id);
+    usuarioRepository.delete(findInOrg(id));
   }
 
   @Override
   public void resetPasswordByUsername(String username, String newPassword) {
+    validatePassword(newPassword);
+    Integer orgId = currentUser.orgId();
     Usuario u = usuarioRepository.findByUsername(username)
+        .filter(x -> orgId.equals(x.getOrgId()))
         .orElseThrow(() -> new EntityNotFoundException("Usuario no encontrado"));
     u.setPassword(passwordEncoder.encode(newPassword));
     usuarioRepository.save(u);

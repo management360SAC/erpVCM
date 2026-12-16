@@ -20,8 +20,17 @@ public class JwtUtil {
   private static final long REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000L;  // 7 días
 
   public JwtUtil(@Value("${app.jwt.secret}") String secret) {
-    // secreto >= 32 chars
-    this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    if (secret == null || secret.trim().isEmpty()) {
+      throw new IllegalStateException(
+          "Falta el secreto JWT: define la variable de entorno JWT_SECRET (app.jwt.secret) con al menos 32 bytes.");
+    }
+    byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
+    if (bytes.length < 32) {
+      throw new IllegalStateException(
+          "El secreto JWT (JWT_SECRET) es demasiado corto: mide " + bytes.length
+          + " bytes y se requieren al menos 32 (256 bits) para HS256.");
+    }
+    this.key = Keys.hmacShaKeyFor(bytes);
   }
 
   /** Genera un token con subject=username, ttl en milisegundos y un claim "type"
@@ -40,6 +49,21 @@ public class JwtUtil {
   /** Atajos usados por AuthController */
   public String generateAccessToken(String username) {
     return generateToken(username, ACCESS_TTL_MS, "access");
+  }
+
+  /** Access token con el rol del usuario como claim informativo (la autorización real
+   *  sigue evaluándose en el backend contra la BD; el claim solo lo usa el frontend
+   *  para mostrar/ocultar opciones). */
+  public String generateAccessToken(String username, String role) {
+    long now = System.currentTimeMillis();
+    return Jwts.builder()
+        .setSubject(username)
+        .claim("type", "access")
+        .claim("role", role == null ? "" : role)
+        .setIssuedAt(new Date(now))
+        .setExpiration(new Date(now + ACCESS_TTL_MS))
+        .signWith(key, SignatureAlgorithm.HS256)
+        .compact();
   }
   public String generateRefreshToken(String username) {
     return generateToken(username, REFRESH_TTL_MS, "refresh");

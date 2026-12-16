@@ -73,6 +73,15 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
            "ORDER BY a.proximaEjecucion ASC")
     Page<Alert> findPendingAlerts(@Param("now") LocalDateTime now, Pageable pageable);
 
+    /** Pendientes de un usuario concreto (el endpoint nunca lista las de otros usuarios). */
+    @Query("SELECT a FROM Alert a WHERE a.userId = :userId AND " +
+           "a.activo = true AND a.readAt IS NULL AND " +
+           "a.proximaEjecucion IS NOT NULL AND a.proximaEjecucion <= :now " +
+           "ORDER BY a.proximaEjecucion ASC")
+    Page<Alert> findPendingAlertsByUser(@Param("userId") Integer userId,
+                                        @Param("now") LocalDateTime now,
+                                        Pageable pageable);
+
     /**
      * Busca alertas por tipo de entidad
      */

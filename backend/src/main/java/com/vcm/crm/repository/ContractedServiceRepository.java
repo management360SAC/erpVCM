@@ -4,6 +4,7 @@ package com.vcm.crm.repository;
 import com.vcm.crm.entity.ContractedService;
 import com.vcm.crm.entity.ContractedService.ServiceStatus;
 
+import javax.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 
@@ -58,6 +59,18 @@ public interface ContractedServiceRepository extends JpaRepository<ContractedSer
                                           @Param("q") String q,
                                           Pageable pageable);
 
+
+    /** Servicio contratado con SELECT ... FOR UPDATE (serializa facturación/cobro del servicio). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT cs FROM ContractedService cs WHERE cs.id = :id")
+    Optional<ContractedService> findByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * Números ya usados con un prefijo (ej. 'SVC-2026-'), de TODAS las organizaciones: la
+     * columna number es única globalmente. El máximo se calcula en Java, de forma numérica.
+     */
+    @Query("SELECT cs.number FROM ContractedService cs WHERE cs.number LIKE CONCAT(:prefix, '%')")
+    List<String> findNumbersByPrefix(@Param("prefix") String prefix);
 
     /* ===================== Último número por año ===================== */
     @Query("SELECT cs.number " +

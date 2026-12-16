@@ -5,6 +5,7 @@ import com.vcm.crm.entity.ClientService;
 import com.vcm.crm.entity.NpsResponse;
 import com.vcm.crm.repository.NpsInviteRepository;
 import com.vcm.crm.repository.NpsResponseRepository;
+import com.vcm.crm.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -23,6 +24,7 @@ public class NpsServiceImpl implements NpsService {
 
     private final NpsResponseRepository responseRepository;
     private final NpsInviteRepository inviteRepository;
+    private final CurrentUser currentUser;
 
     @Override
     public NpsDtos.NpsSummaryDto getSummary(NpsDtos.NpsRequest request) {
@@ -39,8 +41,12 @@ public class NpsServiceImpl implements NpsService {
         LocalDateTime toDt = to.atTime(LocalTime.MAX);
         Integer serviceId = request.getServiceId();
 
-        List<NpsResponse> responses = responseRepository.findAllByPeriod(fromDt, toDt, serviceId);
-        long sent = inviteRepository.countSentBetween(fromDt, toDt);
+        // Siempre acotado a la organizacion del usuario autenticado.
+        Integer orgId = currentUser.orgId();
+        // score es NOT NULL en BD, pero se filtra por seguridad ante datos legados.
+        List<NpsResponse> responses = responseRepository.findAllByPeriod(fromDt, toDt, serviceId, orgId)
+                .stream().filter(r -> r.getScore() != null).collect(Collectors.toList());
+        long sent = inviteRepository.countSentBetween(fromDt, toDt, orgId);
 
         long promoters = responses.stream().filter(r -> r.getScore() >= 9).count();
         long detractors = responses.stream().filter(r -> r.getScore() <= 6).count();
@@ -98,8 +104,13 @@ public class NpsServiceImpl implements NpsService {
         LocalDateTime toDt = to.atTime(LocalTime.MAX);
         Integer serviceId = request.getServiceId();
 
+        if (page < 0) page = 0;
+        if (size < 1) size = 10;
+        if (size > 100) size = 100;
+        final int fPage = page, fSize = size;
+
         Page<NpsResponse> pageResult = responseRepository.findByPeriod(
-                fromDt, toDt, serviceId, PageRequest.of(page, size)
+                fromDt, toDt, serviceId, currentUser.orgId(), PageRequest.of(fPage, fSize)
         );
 
         List<NpsDtos.NpsResponseDto> dtos = pageResult.getContent().stream()
@@ -111,8 +122,10 @@ public class NpsServiceImpl implements NpsService {
                             ? cs.getService().getName() : "-";
 
                     String label;
-                    if (r.getScore() >= 9) label = "Promoter";
-                    else if (r.getScore() >= 7) label = "Passive";
+                    int score = r.getScore() == null ? 0 : r.getScore();
+                    if (r.getScore() == null) label = "Detractor";
+                    else if (score >= 9) label = "Promoter";
+                    else if (score >= 7) label = "Passive";
                     else label = "Detractor";
 
                     return NpsDtos.NpsResponseDto.builder()
@@ -123,7 +136,7 @@ public class NpsServiceImpl implements NpsService {
                             .q2(r.getQ2())
                             .q3(r.getQ3())
                             .q4(r.getQ4())
-                            .score(r.getScore())
+                            .score(score)
                             .comment(r.getComment())
                             .createdAt(r.getCreatedAt())
                             .label(label)
@@ -131,6 +144,6 @@ public class NpsServiceImpl implements NpsService {
                 })
                 .collect(Collectors.toList());
 
-        return new PageImpl<>(dtos, PageRequest.of(page, size), pageResult.getTotalElements());
+        return new PageImpl<>(dtos, PageRequest.of(fPage, fSize), pageResult.getTotalElements());
     }
 }

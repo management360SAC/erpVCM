@@ -4,6 +4,7 @@ package com.vcm.crm.controller;
 import com.vcm.crm.entity.Invoice;
 import com.vcm.crm.repository.InvoiceRepository;
 import com.vcm.crm.repository.PaymentRepository;
+import com.vcm.crm.security.CurrentUser;
 import com.vcm.crm.service.InvoiceService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,13 +21,16 @@ public class InvoiceController {
     private final InvoiceService invoiceService;
     private final InvoiceRepository invoiceRepo;
     private final PaymentRepository paymentRepo;
+    private final CurrentUser currentUser;
 
     public InvoiceController(InvoiceService invoiceService,
                              InvoiceRepository invoiceRepo,
-                             PaymentRepository paymentRepo) {
+                             PaymentRepository paymentRepo,
+                             CurrentUser currentUser) {
         this.invoiceService = invoiceService;
         this.invoiceRepo    = invoiceRepo;
         this.paymentRepo    = paymentRepo;
+        this.currentUser    = currentUser;
     }
 
     // -------------------------------------------------------
@@ -36,22 +40,12 @@ public class InvoiceController {
     // -------------------------------------------------------
     @PostMapping("/ensure-open")
     public Map<String, Object> ensureOpen(@RequestBody Map<String, Object> body) {
-        Object csIdObj = body.get("contractedServiceId");
-        Long csId = null;
-
-        if (csIdObj instanceof Integer) {
-            csId = ((Integer) csIdObj).longValue();
-        } else if (csIdObj instanceof Long) {
-            csId = (Long) csIdObj;
-        } else if (csIdObj instanceof String) {
-            csId = Long.parseLong((String) csIdObj);
-        }
-
+        Long csId = parseId(body.get("contractedServiceId"));
         if (csId == null) {
             throw new IllegalArgumentException("contractedServiceId es requerido");
         }
 
-        Invoice inv = invoiceService.ensureOpenInvoiceForService(csId);
+        Invoice inv = invoiceService.ensureOpenInvoiceForService(csId, currentUser.orgIdAsLong());
 
         BigDecimal total   = inv.getTotal() != null ? inv.getTotal() : BigDecimal.ZERO;
         BigDecimal paid    = paymentRepo.sumValidByInvoiceId(inv.getId());
@@ -74,7 +68,8 @@ public class InvoiceController {
     // -------------------------------------------------------
     @GetMapping("/{id}")
     public ResponseEntity<Map<String, Object>> getById(@PathVariable Long id) {
-        Invoice inv = invoiceRepo.findById(id).orElse(null);
+        // Una factura de otra organización responde igual que una inexistente.
+        Invoice inv = invoiceRepo.findByIdAndOrgId(id, currentUser.orgIdAsLong()).orElse(null);
         if (inv == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
@@ -94,5 +89,17 @@ public class InvoiceController {
         r.put("contractedServiceId", inv.getContractedServiceId());
         r.put("issueDate",           inv.getIssueDate());
         return ResponseEntity.ok(r);
+    }
+
+    private static Long parseId(Object o) {
+        if (o == null) return null;
+        if (o instanceof Number) return ((Number) o).longValue();
+        String s = String.valueOf(o).trim();
+        if (s.isEmpty()) return null;
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("contractedServiceId inválido");
+        }
     }
 }

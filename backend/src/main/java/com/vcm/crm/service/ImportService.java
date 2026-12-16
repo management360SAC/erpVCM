@@ -5,11 +5,14 @@ import com.vcm.crm.entity.Client;
 import com.vcm.crm.entity.Deal;
 import com.vcm.crm.repository.ClientRepository;
 import com.vcm.crm.repository.DealRepository;
+import com.vcm.crm.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
@@ -23,12 +26,20 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ImportService {
 
-    private static final int ORG_ID = 1;
+    private static final Logger log = LoggerFactory.getLogger(ImportService.class);
+
+    private static final java.time.ZoneId LIMA = java.time.ZoneId.of("America/Lima");
+    /** Maximo de filas de datos por archivo (preview y ejecutar). */
+    private static final int MAX_ROWS = 5000;
+    /** Maximo tamano del archivo en bytes (5 MB). */
+    private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
     // Fila donde empiezan los datos (0-indexed = fila 7 en Excel = índice 6)
     private static final int DATA_START_ROW = 6;
 
     private final ClientRepository clientRepo;
     private final DealRepository dealRepo;
+    private final CurrentUser currentUser;
+    private final PlatformTransactionManager txManager;
 
     // Ahora se importan TODOS los campos del Excel
     private static final List<String> COLUMNAS_NO_IMPORTADAS = Arrays.asList(
@@ -37,40 +48,49 @@ public class ImportService {
 
     // ── PREVIEW ─────────────────────────────────────────────────────────────
     public ImportPreviewResponse preview(MultipartFile file) throws Exception {
+        checkFileSize(file);
+        final Integer orgId = currentUser.orgId();
         List<ImportPreviewRow> filas = new ArrayList<>();
         try (InputStream is = file.getInputStream();
-             Workbook wb = new XSSFWorkbook(is)) {
+             Workbook wb = WorkbookFactory.create(is)) {
 
             Sheet sheet = wb.getSheetAt(0);
+            checkRowLimit(sheet);
             for (int r = DATA_START_ROW; r <= sheet.getLastRowNum(); r++) {
                 Row row = sheet.getRow(r);
                 if (row == null) continue;
                 String razonSocial = str(row, 3);
                 if (razonSocial == null || razonSocial.trim().isEmpty()) continue;
 
-                ImportPreviewRow preview = buildPreviewRow(row, r + 1);
+                ImportPreviewRow preview = buildPreviewRow(orgId, row, r + 1);
                 filas.add(preview);
             }
         }
 
         ImportPreviewResponse resp = new ImportPreviewResponse();
         resp.setTotalFilas(filas.size());
-        resp.setFilasValidas((int) filas.stream().filter(f -> f.getRazonSocial() != null).count());
+        resp.setFilasValidas((int) filas.stream().filter(this::esFilaValida).count());
         resp.setFilas(filas);
         resp.setColumnasNoImportadas(COLUMNAS_NO_IMPORTADAS);
         return resp;
     }
 
     // ── EJECUTAR IMPORTACIÓN ────────────────────────────────────────────────
-    @Transactional
+    // Sin @Transactional a nivel de metodo: cada fila corre en su propia transaccion
+    // (TransactionTemplate), asi un error en una fila no marca rollback-only ni
+    // contamina al resto (antes una excepcion de JPA dejaba toda la importacion rota).
     public ImportResultResponse ejecutar(MultipartFile file) throws Exception {
+        checkFileSize(file);
+        final Integer orgId = currentUser.orgId();
+        final TransactionTemplate rowTx = new TransactionTemplate(txManager);
         List<ImportResultRow> detalle = new ArrayList<>();
         int exitosas = 0, fallidas = 0;
 
         try (InputStream is = file.getInputStream();
-             Workbook wb = new XSSFWorkbook(is)) {
+             Workbook wb = WorkbookFactory.create(is)) {
 
             Sheet sheet = wb.getSheetAt(0);
+            checkRowLimit(sheet);
             for (int r = DATA_START_ROW; r <= sheet.getLastRowNum(); r++) {
                 Row row = sheet.getRow(r);
                 if (row == null) continue;
@@ -80,12 +100,20 @@ public class ImportService {
                 ImportResultRow result = new ImportResultRow();
                 result.setFila(r + 1);
                 try {
-                    importRow(row, result);
+                    rowTx.execute(status -> {
+                        importRow(orgId, row, result);
+                        return null;
+                    });
                     result.setExito(true);
                     exitosas++;
-                } catch (Exception e) {
+                } catch (IllegalArgumentException e) {
                     result.setExito(false);
                     result.setMensaje("Error: " + e.getMessage());
+                    fallidas++;
+                } catch (Exception e) {
+                    log.error("[Import] Error en fila {}", r + 1, e);
+                    result.setExito(false);
+                    result.setMensaje("Error: no se pudo guardar la fila (datos inválidos o demasiado largos).");
                     fallidas++;
                 }
                 detalle.add(result);
@@ -102,7 +130,34 @@ public class ImportService {
 
     // ── LÓGICA POR FILA ────────────────────────────────────────────────────
 
-    private ImportPreviewRow buildPreviewRow(Row row, int excelFila) {
+    private void checkFileSize(MultipartFile file) {
+        if (file.getSize() > MAX_FILE_BYTES) {
+            throw new IllegalArgumentException("El archivo supera el tamaño máximo de 5 MB.");
+        }
+    }
+
+    private void checkRowLimit(Sheet sheet) {
+        int count = 0;
+        for (int r = DATA_START_ROW; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) continue;
+            String rs = str(row, 3);
+            if (rs != null && !rs.trim().isEmpty()) count++;
+            if (count > MAX_ROWS) {
+                throw new IllegalArgumentException("El archivo supera el máximo de " + MAX_ROWS + " filas.");
+            }
+        }
+    }
+
+    /** Fila valida = se podria importar: razon social presente y dentro de los largos de columna. */
+    private boolean esFilaValida(ImportPreviewRow f) {
+        String rs = f.getRazonSocial();
+        if (rs == null || rs.trim().isEmpty() || rs.trim().length() > 255) return false;
+        if (f.getStageCrm() == null) return false;
+        return true;
+    }
+
+    private ImportPreviewRow buildPreviewRow(Integer orgId, Row row, int excelFila) {
         ImportPreviewRow p = new ImportPreviewRow();
         p.setFila(excelFila);
 
@@ -139,22 +194,25 @@ public class ImportService {
         p.setCobro(num(row, 18));
         p.setSaldoCobrar(num(row, 19));
 
-        p.setClienteExistente(clientRepo.existsByOrgIdAndLegalNameIgnoreCase(ORG_ID, razonSocial.trim()));
+        p.setClienteExistente(clientRepo.existsByOrgIdAndLegalNameIgnoreCase(orgId, razonSocial.trim()));
         p.setCamposIgnorados(new ArrayList<>());
         return p;
     }
 
-    private void importRow(Row row, ImportResultRow result) {
+    private void importRow(Integer orgId, Row row, ImportResultRow result) {
         String razonSocial = str(row, 3).trim();
+        if (razonSocial.length() > 255) {
+            throw new IllegalArgumentException("La razón social supera 255 caracteres.");
+        }
         String sector      = str(row, 2);
         String contacto    = str(row, 4);
 
         // 1. Buscar o crear cliente
-        boolean yaExiste = clientRepo.existsByOrgIdAndLegalNameIgnoreCase(ORG_ID, razonSocial);
-        Client client = clientRepo.findByOrgIdAndLegalNameIgnoreCase(ORG_ID, razonSocial)
+        boolean yaExiste = clientRepo.existsByOrgIdAndLegalNameIgnoreCase(orgId, razonSocial);
+        Client client = clientRepo.findByOrgIdAndLegalNameIgnoreCase(orgId, razonSocial)
             .orElseGet(() -> {
                 Client c = new Client();
-                c.setOrgId(ORG_ID);
+                c.setOrgId(orgId);
                 c.setLegalName(razonSocial);
                 return c;
             });
@@ -174,10 +232,10 @@ public class ImportService {
         // duplicar la oportunidad cuando se vuelve a subir el mismo archivo.
         String nroCotExtKey = str(row, 7);
         Deal deal = (nroCotExtKey != null && !nroCotExtKey.trim().isEmpty())
-            ? dealRepo.findFirstByOrgIdAndClient_IdAndExternalQuoteNumber(ORG_ID, client.getId(), nroCotExtKey.trim())
+            ? dealRepo.findFirstByOrgIdAndClient_IdAndExternalQuoteNumber(orgId, client.getId(), nroCotExtKey.trim())
                 .orElseGet(Deal::new)
             : new Deal();
-        deal.setOrgId(ORG_ID);
+        deal.setOrgId(orgId);
         deal.setClient(client);
 
         // Título
@@ -203,8 +261,11 @@ public class ImportService {
 
         // Fecha de cotización → createdAt
         LocalDateTime fechaCot = dateTime(row, 6);
-        deal.setCreatedAt(fechaCot != null ? fechaCot : LocalDateTime.now());
-        deal.setUpdatedAt(LocalDateTime.now());
+        // Solo al crear: en una re-importacion no se pisa el createdAt original del deal.
+        if (deal.getId() == null) {
+            deal.setCreatedAt(fechaCot != null ? fechaCot : LocalDateTime.now(LIMA));
+        }
+        deal.setUpdatedAt(LocalDateTime.now(LIMA));
 
         // Fecha de aprobación → approvalDate
         java.time.LocalDate fechaAprobacion = localDate(row, 8);
@@ -278,11 +339,43 @@ public class ImportService {
         Cell cell = row.getCell(col, Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
         if (cell == null) return null;
         if (cell.getCellType() == CellType.NUMERIC) return cell.getNumericCellValue();
-        if (cell.getCellType() == CellType.STRING) {
-            try { return Double.parseDouble(cell.getStringCellValue().replace(",", ".")); }
-            catch (NumberFormatException e) { return null; }
-        }
+        if (cell.getCellType() == CellType.STRING) return parseNumber(cell.getStringCellValue());
         return null;
+    }
+
+    /**
+     * Parseo tolerante de importes: "1.234,50" (es), "1,234.50" (en), "1234,5", "S/ 1 234.00".
+     * Con ambos separadores, el ultimo es el decimal. Con uno solo repetido o en grupos de 3
+     * digitos ("1,234" / "1.234.567") se toma como separador de miles.
+     */
+    static Double parseNumber(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim().replaceAll("[^0-9,.\\-]", "");
+        if (t.isEmpty() || t.equals("-")) return null;
+        boolean neg = t.startsWith("-");
+        t = t.replace("-", "");
+        int lastComma = t.lastIndexOf(',');
+        int lastDot = t.lastIndexOf('.');
+        String normalized;
+        if (lastComma >= 0 && lastDot >= 0) {
+            if (lastComma > lastDot) {
+                normalized = t.replace(".", "").replace(',', '.');
+            } else {
+                normalized = t.replace(",", "");
+            }
+        } else if (lastComma >= 0) {
+            normalized = t.matches("^\\d{1,3}(,\\d{3})+$") ? t.replace(",", "") : t.replace(',', '.');
+        } else if (lastDot >= 0) {
+            normalized = t.matches("^\\d{1,3}(\\.\\d{3}){2,}$") ? t.replace(".", "") : t;
+        } else {
+            normalized = t;
+        }
+        try {
+            double v = Double.parseDouble(normalized);
+            return neg ? -v : v;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private java.time.LocalDate localDate(Row row, int col) {
@@ -290,7 +383,7 @@ public class ImportService {
         if (cell == null) return null;
         if (cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
             java.util.Date d = cell.getDateCellValue();
-            return d.toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+            return d.toInstant().atZone(LIMA).toLocalDate();
         }
         return null;
     }
@@ -310,7 +403,7 @@ public class ImportService {
         if (cell == null) return null;
         if (cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
             java.util.Date d = cell.getDateCellValue();
-            return d.toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
+            return d.toInstant().atZone(LIMA).toLocalDateTime();
         }
         return null;
     }

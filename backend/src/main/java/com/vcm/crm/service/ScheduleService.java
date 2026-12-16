@@ -9,6 +9,7 @@ import com.vcm.crm.entity.Schedule;
 import com.vcm.crm.entity.ScheduleTask;
 import com.vcm.crm.repository.ProjectRepository;
 import com.vcm.crm.repository.ScheduleRepository;
+import com.vcm.crm.security.CurrentUser;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -26,20 +27,26 @@ public class ScheduleService {
     private final ScheduleRepository scheduleRepo;
     private final ProjectRepository projectRepo;
     private final SequenceService sequenceService;
+    private final CurrentUser currentUser;
 
-    public ScheduleService(ScheduleRepository scheduleRepo, ProjectRepository projectRepo, SequenceService sequenceService) {
+    public ScheduleService(ScheduleRepository scheduleRepo, ProjectRepository projectRepo, SequenceService sequenceService,
+                           CurrentUser currentUser) {
+        this.currentUser = currentUser;
         this.scheduleRepo = scheduleRepo;
         this.projectRepo = projectRepo;
         this.sequenceService = sequenceService;
     }
 
     public Page<ScheduleResponse> list(String q, String status, int page, int size) {
-        Page<Schedule> rows = scheduleRepo.search(1, q, status, PageRequest.of(page, size));
+        if (page < 0) throw new IllegalArgumentException("page debe ser >= 0");
+        if (size < 1 || size > 200) throw new IllegalArgumentException("size debe estar entre 1 y 200");
+        Page<Schedule> rows = scheduleRepo.search(currentUser.orgId(), q, status, PageRequest.of(page, size));
         return rows.map(this::toDto);
     }
 
     public ScheduleResponse get(Long id) {
-        Schedule s = scheduleRepo.findById(id).orElseThrow(() -> new NoSuchElementException("Cronograma no encontrado"));
+        Schedule s = scheduleRepo.findByIdAndOrgId(id, currentUser.orgId())
+            .orElseThrow(() -> new NoSuchElementException("Cronograma no encontrado"));
         return toDto(s);
     }
 
@@ -48,11 +55,12 @@ public class ScheduleService {
         if (req.projectId == null) {
             throw new IllegalArgumentException("El proyecto es requerido");
         }
-        Project project = projectRepo.findById(req.projectId)
+        Integer orgId = currentUser.orgId();
+        Project project = projectRepo.findByIdAndOrgId(req.projectId, orgId)
             .orElseThrow(() -> new IllegalArgumentException("Proyecto no encontrado"));
 
         Schedule s = new Schedule();
-        s.setOrgId(1);
+        s.setOrgId(orgId);
         s.setCode(sequenceService.next("CRG", 4));
         s.setProject(project);
         s.setOwnerName(req.ownerName);
@@ -79,7 +87,8 @@ public class ScheduleService {
 
     @Transactional
     public ScheduleResponse update(Long id, UpdateScheduleRequest req) {
-        Schedule s = scheduleRepo.findById(id).orElseThrow(() -> new NoSuchElementException("Cronograma no encontrado"));
+        Schedule s = scheduleRepo.findByIdAndOrgId(id, currentUser.orgId())
+            .orElseThrow(() -> new NoSuchElementException("Cronograma no encontrado"));
 
         if (req.ownerName != null) s.setOwnerName(req.ownerName);
         if (req.startDate != null) s.setStartDate(req.startDate);

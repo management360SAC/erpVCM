@@ -13,6 +13,9 @@ import com.vcm.crm.entity.ClientService;
 import com.vcm.crm.repository.ContractedServiceRepository;
 import com.vcm.crm.repository.ContractedServiceItemRepository;
 import com.vcm.crm.repository.ClientServiceRepository;
+import com.vcm.crm.repository.ClientRepository;
+import com.vcm.crm.repository.InvoiceRepository;
+import com.vcm.crm.util.AppClock;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -22,8 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.Year;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.stream.Collectors;
 
 @Service
@@ -32,6 +35,12 @@ public class ContractedServiceService {
     @Autowired private ContractedServiceRepository contractedServiceRepository;
     @Autowired private ContractedServiceItemRepository itemRepository;
     @Autowired private ClientServiceRepository clientServiceRepository;
+    @Autowired private ClientRepository clientRepository;
+    @Autowired private InvoiceRepository invoiceRepository;
+    @Autowired private SequenceService sequenceService;
+
+    /** Organización histórica: conserva el formato SVC-YYYY-NNN; las demás llevan su id en el número. */
+    private static final long LEGACY_ORG_ID = 1L;
 
     /** Listado con filtros */
     public Page<ContractedServiceDTO> listContractedServices(
@@ -57,7 +66,7 @@ public class ContractedServiceService {
      */
     public ContractedServiceDTO getById(Long id) {
         ContractedService service = contractedServiceRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
+                .orElseThrow(() -> new NoSuchElementException("Servicio contratado no encontrado"));
         ContractedServiceDTO dto = toDTO(service);
         dto.setItems(getItems(id));
         return dto;
@@ -81,9 +90,9 @@ public class ContractedServiceService {
      */
     private ContractedService requireOwned(Long id, Long orgId) {
         ContractedService service = contractedServiceRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Servicio contratado no encontrado"));
+                .orElseThrow(() -> new NoSuchElementException("Servicio contratado no encontrado"));
         if (orgId == null || !orgId.equals(service.getOrgId())) {
-            throw new RuntimeException("Servicio contratado no encontrado");
+            throw new NoSuchElementException("Servicio contratado no encontrado");
         }
         return service;
     }
@@ -93,9 +102,15 @@ public class ContractedServiceService {
     public ContractedServiceDTO createContractedService(
             CreateContractedServiceRequest request, Long orgId, Long userId) {
 
+        if (request == null) {
+            throw new IllegalArgumentException("Solicitud requerida");
+        }
+        requireClientOfOrg(request.getClientId(), orgId);
+        validateItems(request.getItems());
+
         if (request.getQuoteId() != null) {
             contractedServiceRepository.findByQuoteId(request.getQuoteId())
-                    .ifPresent(s -> { throw new RuntimeException("Ya existe un servicio contratado para esta cotización"); });
+                    .ifPresent(s -> { throw new IllegalStateException("Ya existe un servicio contratado para esta cotización"); });
         }
 
         ContractedService service = new ContractedService();
@@ -111,7 +126,7 @@ public class ContractedServiceService {
         service.setSubTotal(request.getSubTotal());
         service.setIgv(request.getIgv());
         service.setTotal(request.getTotal());
-        service.setContractDate(request.getContractDate());
+        service.setContractDate(request.getContractDate() != null ? request.getContractDate() : AppClock.today());
         service.setStartDate(request.getStartDate());
         service.setEndDate(request.getEndDate());
         service.setAssignedTo(request.getAssignedTo());
@@ -132,8 +147,14 @@ public class ContractedServiceService {
             Long id, CreateContractedServiceRequest request, Long orgId) {
         ContractedService service = requireOwned(id, orgId);
 
-        service.setClientId(request.getClientId());
-        service.setStatus(request.getStatus());
+        if (request.getClientId() != null) {
+            requireClientOfOrg(request.getClientId(), orgId);
+        }
+        validateItems(request.getItems());
+
+        // Antes se asignaba tal cual: un clientId/status nulos fallaban en la BD (NOT NULL) con un 500.
+        if (request.getClientId() != null) service.setClientId(request.getClientId());
+        if (request.getStatus() != null) service.setStatus(request.getStatus());
         service.setSubTotal(request.getSubTotal());
         service.setIgv(request.getIgv());
         service.setTotal(request.getTotal());
@@ -156,6 +177,10 @@ public class ContractedServiceService {
     @Transactional
     public void deleteContractedService(Long id, Long orgId) {
         requireOwned(id, orgId);
+        // Borrarlo dejaría facturas (y sus pagos) huérfanas apuntando a un servicio inexistente.
+        if (invoiceRepository.existsByContractedServiceId(id)) {
+            throw new IllegalStateException("No se puede eliminar: el servicio ya tiene facturas emitidas.");
+        }
         itemRepository.deleteByContractedServiceId(id);
         contractedServiceRepository.deleteById(id);
     }
@@ -169,7 +194,7 @@ public class ContractedServiceService {
             Long id, ServiceStatus newStatus, LocalDate requestedEndDate, Long orgId) {
         ContractedService cs = requireOwned(id, orgId);
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = AppClock.today();
 
         cs.setStatus(newStatus);
 
@@ -266,16 +291,55 @@ public class ContractedServiceService {
                 .stream().map(this::toItemDTO).collect(Collectors.toList());
     }
 
-    /** Generar número SVC-YYYY-### */
+    /**
+     * Generar número SVC-YYYY-### (SVC-{org}-YYYY-### para organizaciones distintas de la histórica).
+     *
+     * contracted_services.number es UNIQUE en toda la base, por eso:
+     *  - el correlativo sale de un contador con bloqueo pesimista (SequenceService), no de leer el
+     *    último número (dos aprobaciones simultáneas leían el mismo y chocaban);
+     *  - cuando el contador del año aún no existe se siembra con el MÁXIMO NUMÉRICO ya usado (antes
+     *    se ordenaba el texto: "SVC-2026-999" > "SVC-2026-1000");
+     *  - las organizaciones distintas de la 1 llevan su id en el número para no chocar con la org 1.
+     *    Esto no altera el formato visible de la org 1. (Lo ideal es un UNIQUE compuesto
+     *    org_id + number; requiere migración.)
+     */
     private String generateNumber(Long orgId) {
-        String year = String.valueOf(Year.now().getValue());
-        List<String> lastNumbers = contractedServiceRepository.findLastNumberByYear(orgId, year);
-        int next = 1;
-        if (!lastNumbers.isEmpty()) {
-            String[] parts = lastNumbers.get(0).split("-");
-            if (parts.length == 3) next = Integer.parseInt(parts[2]) + 1;
+        String prefix = (orgId != null && orgId == LEGACY_ORG_ID) ? "SVC" : "SVC-" + orgId;
+        return sequenceService.next(prefix, 3, year -> maxUsed(prefix + "-" + year + "-"));
+    }
+
+    private int maxUsed(String fullPrefix) {
+        int max = 0;
+        for (String n : contractedServiceRepository.findNumbersByPrefix(fullPrefix)) {
+            String tail = n.substring(fullPrefix.length());
+            try {
+                max = Math.max(max, Integer.parseInt(tail));
+            } catch (NumberFormatException ignored) {
+                // número con otro formato: no cuenta
+            }
         }
-        return String.format("SVC-%s-%03d", year, next);
+        return max;
+    }
+
+    private void requireClientOfOrg(Long clientId, Long orgId) {
+        if (clientId == null) {
+            throw new IllegalArgumentException("clientId es requerido");
+        }
+        if (orgId == null || !clientRepository.findByIdAndOrgId(clientId.intValue(), orgId.intValue()).isPresent()) {
+            throw new IllegalArgumentException("Cliente no encontrado");
+        }
+    }
+
+    private void validateItems(List<ContractedServiceItemDTO> items) {
+        if (items == null) return;
+        for (ContractedServiceItemDTO d : items) {
+            if (d == null || d.getCost() == null || d.getCost().signum() < 0) {
+                throw new IllegalArgumentException("Cada ítem requiere un costo >= 0");
+            }
+            if (d.getQuantity() != null && d.getQuantity() < 1) {
+                throw new IllegalArgumentException("La cantidad de cada ítem debe ser >= 1");
+            }
+        }
     }
 
     private void saveItems(Long contractedServiceId, List<ContractedServiceItemDTO> items) {

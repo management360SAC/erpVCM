@@ -13,7 +13,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.util.StringUtils;
 
 import javax.persistence.criteria.Predicate;
@@ -48,11 +51,11 @@ public class LeadService {
      */
     public void validateSecret(String secretHeader) {
         if (!StringUtils.hasText(publicSecret)) {
-            throw new IllegalStateException(
-                "El endpoint público de leads está deshabilitado: falta configurar app.leads.publicSecret");
+            // Sin detalles al cliente: el motivo real queda solo en el codigo/log.
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Forbidden");
         }
         if (!StringUtils.hasText(secretHeader) || !constantTimeEquals(publicSecret, secretHeader)) {
-            throw new IllegalStateException("Invalid webhook secret");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized");
         }
     }
 
@@ -64,11 +67,55 @@ public class LeadService {
     }
 
     // =========================================================
+    // Helpers de validacion
+    // =========================================================
+    private static <E extends Enum<E>> E parseEnum(Class<E> type, String value, String field) {
+        try {
+            return Enum.valueOf(type, value.trim());
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new IllegalArgumentException("Valor inválido para '" + field + "': " + value
+                    + ". Permitidos: " + java.util.Arrays.toString(type.getEnumConstants()));
+        }
+    }
+
+    private static void maxLen(String field, String value, int max) {
+        if (value != null && value.length() > max) {
+            throw new IllegalArgumentException("El campo '" + field + "' supera " + max + " caracteres.");
+        }
+    }
+
+    private static void validateCommon(String fullName, String email, String phone, String message,
+                                       String sourceCode, String company) {
+        maxLen("fullName", fullName, 255);
+        maxLen("email", email, 255);
+        maxLen("phone", phone, 50);
+        maxLen("message", message, 2000);
+        maxLen("sourceCode", sourceCode, 255);
+        maxLen("company", company, 255);
+    }
+
+    // =========================================================
     // Crear lead público (landing / webhook)
     // =========================================================
+    @Transactional
     public LeadDtos.LeadDto createPublic(String formSlug, LeadDtos.LeadPublicCreateRequest body) {
         LeadForm form = formRepo.findBySlugAndActiveTrue(formSlug)
                 .orElseThrow(() -> new NoSuchElementException("Formulario no existe/activo: " + formSlug));
+
+        validateCommon(body.getFullName(), body.getEmail(), body.getPhone(), body.getMessage(),
+                body.getSourceCode(), null);
+        if (!StringUtils.hasText(body.getFullName())) {
+            throw new IllegalArgumentException("El nombre es obligatorio.");
+        }
+        maxLen("rawPayload", body.getRawPayload(), 20000);
+        maxLen("utmSource", body.getUtmSource(), 255);
+        maxLen("utmMedium", body.getUtmMedium(), 255);
+        maxLen("utmCampaign", body.getUtmCampaign(), 255);
+        maxLen("utmTerm", body.getUtmTerm(), 255);
+        maxLen("utmContent", body.getUtmContent(), 255);
+        maxLen("referrer", body.getReferrer(), 255);
+        maxLen("gclid", body.getGclid(), 255);
+        maxLen("fbclid", body.getFbclid(), 255);
 
         if (!StringUtils.hasText(body.getSourceCode())) {
             body.setSourceCode("direct");
@@ -103,7 +150,13 @@ public class LeadService {
     // =========================================================
     // Crear lead desde el CRM (modal "Nuevo lead")
     // =========================================================
+    @Transactional
     public LeadDtos.LeadDto createFromCrm(LeadDtos.LeadCreateRequest body) {
+        validateCommon(body.getFullName(), body.getEmail(), body.getPhone(), body.getMessage(),
+                body.getSourceCode(), body.getCompany());
+        if (!StringUtils.hasText(body.getFullName())) {
+            throw new IllegalArgumentException("El nombre es obligatorio.");
+        }
         Lead lead = new Lead();
 
         lead.setFullName(body.getFullName());
@@ -118,14 +171,14 @@ public class LeadService {
         lead.setCompany(body.getCompany());
 
         if (StringUtils.hasText(body.getInterest())) {
-            lead.setInterest(LeadInterest.valueOf(body.getInterest()));
+            lead.setInterest(parseEnum(LeadInterest.class, body.getInterest(), "interest"));
         }
 
         lead.setBudgetRange(body.getBudgetRange());
         lead.setTimeframe(body.getTimeframe());
 
         if (StringUtils.hasText(body.getPriority())) {
-            lead.setPriority(LeadPriority.valueOf(body.getPriority()));
+            lead.setPriority(parseEnum(LeadPriority.class, body.getPriority(), "priority"));
         }
 
         lead.setOwnerName(body.getOwnerName());
@@ -146,9 +199,13 @@ public class LeadService {
     // =========================================================
     // Actualizar lead desde CRM (modal "Editar lead")
     // =========================================================
+    @Transactional
     public LeadDtos.LeadDto updateFromCrm(Integer id, LeadDtos.LeadUpdateRequest body) {
         Lead lead = leadRepo.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("Lead no encontrado"));
+
+        validateCommon(body.getFullName(), body.getEmail(), body.getPhone(), body.getMessage(),
+                body.getSourceCode(), body.getCompany());
 
         if (StringUtils.hasText(body.getFullName()))
             lead.setFullName(body.getFullName());
@@ -176,7 +233,7 @@ public class LeadService {
             lead.setServiceName(body.getServiceName());
 
         if (body.getInterest() != null) {
-            lead.setInterest(LeadInterest.valueOf(body.getInterest()));
+            lead.setInterest(parseEnum(LeadInterest.class, body.getInterest(), "interest"));
         }
 
         if (body.getBudgetRange() != null)
@@ -186,7 +243,7 @@ public class LeadService {
             lead.setTimeframe(body.getTimeframe());
 
         if (body.getPriority() != null) {
-            lead.setPriority(LeadPriority.valueOf(body.getPriority()));
+            lead.setPriority(parseEnum(LeadPriority.class, body.getPriority(), "priority"));
         }
 
         if (body.getOwnerName() != null)
@@ -196,7 +253,7 @@ public class LeadService {
             lead.setNextActionDate(body.getNextActionDate());
 
         if (StringUtils.hasText(body.getStatus())) {
-            lead.setStatus(LeadStatus.valueOf(body.getStatus()));
+            lead.setStatus(parseEnum(LeadStatus.class, body.getStatus(), "status"));
         }
 
         lead = leadRepo.save(lead);
@@ -206,11 +263,15 @@ public class LeadService {
     // =========================================================
     // Actualizar solo estado
     // =========================================================
+    @Transactional
     public LeadDtos.LeadDto updateStatus(Integer id, String status) {
         Lead lead = leadRepo.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("Lead no encontrado"));
 
-        lead.setStatus(LeadStatus.valueOf(status));
+        if (!StringUtils.hasText(status)) {
+            throw new IllegalArgumentException("El estado es obligatorio.");
+        }
+        lead.setStatus(parseEnum(LeadStatus.class, status, "status"));
         lead = leadRepo.save(lead);
         return toDto(lead);
     }
@@ -218,6 +279,7 @@ public class LeadService {
     // =========================================================
     // Listado paginado con filtros
     // =========================================================
+    @Transactional(readOnly = true)
     public Page<LeadDtos.LeadDto> list(
             Integer formId,
             String sourceCode,
@@ -226,6 +288,12 @@ public class LeadService {
             int page,
             int size
     ) {
+        if (page < 0) page = 0;
+        if (size < 1) size = 20;
+        if (size > 200) size = 200;
+        final LeadStatus statusFilter = StringUtils.hasText(status)
+                ? parseEnum(LeadStatus.class, status, "status") : null;
+
         Specification<Lead> spec = (root, cq, cb) -> {
             List<Predicate> ps = new ArrayList<>();
 
@@ -235,8 +303,8 @@ public class LeadService {
             if (StringUtils.hasText(sourceCode)) {
                 ps.add(cb.equal(root.get("sourceCode"), sourceCode));
             }
-            if (StringUtils.hasText(status)) {
-                ps.add(cb.equal(root.get("status"), LeadStatus.valueOf(status)));
+            if (statusFilter != null) {
+                ps.add(cb.equal(root.get("status"), statusFilter));
             }
             if (StringUtils.hasText(q)) {
                 String like = "%" + q.toLowerCase() + "%";
@@ -268,6 +336,7 @@ public class LeadService {
     // =========================================================
     // Estadísticas simples
     // =========================================================
+    @Transactional(readOnly = true)
     public LeadStats getStats(LocalDate from, LocalDate to, String ownerUsername) {
         LocalDateTime start = (from != null)
                 ? from.atStartOfDay()

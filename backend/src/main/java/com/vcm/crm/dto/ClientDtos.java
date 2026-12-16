@@ -9,7 +9,7 @@ public class ClientDtos {
 
     @Data
     public static class CreateClientRequest {
-        @NotNull
+        /** Se ignora: la organización sale de la sesión (CurrentUser). Se conserva por compatibilidad del JSON. */
         private Integer orgId;
         
         @NotBlank

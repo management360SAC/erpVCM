@@ -10,17 +10,29 @@ import com.vcm.crm.entity.MarketingLead;
 import com.vcm.crm.entity.Payment;
 import com.vcm.crm.domain.quote.Quote;
 import com.vcm.crm.repository.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
  * Construye el bloque de contexto CRM que se inyecta en el prompt de Gemini.
+ *
+ * Todo el contexto se limita a la organización del usuario autenticado (orgId recibido como
+ * parámetro; nunca una constante). Hay repositorios sin consulta por organización (Quote,
+ * Client, MarketingLead, Payment): ahí se filtra en memoria por orgId.
+ * TODO: agregar findByOrgId... en esos repositorios para no cargar toda la tabla.
  */
 @Service
 public class AiContextService {
@@ -35,7 +47,11 @@ public class AiContextService {
     private final LeadRepository leadRepo;
     private final EmailCampaignRepository campaignRepo;
 
-    private static final Long ORG_ID = 1L;
+    private static final Logger log = LoggerFactory.getLogger(AiContextService.class);
+
+    /** Tipos de contexto aceptados (cualquier otro valor se rechaza en el controller). */
+    public static final Set<String> ALLOWED_CONTEXT_TYPES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "general", "clientes", "leads", "cotizaciones", "pagos", "servicios", "campanas", "reportes")));
 
     public AiContextService(
             ClientRepository clientRepo,
@@ -58,43 +74,81 @@ public class AiContextService {
         this.campaignRepo = campaignRepo;
     }
 
-    public String buildContext(String contextType) {
+    public String buildContext(String contextType, Integer orgId) {
+        if (orgId == null) {
+            throw new IllegalArgumentException("orgId es requerido para construir el contexto");
+        }
         try {
             switch (contextType) {
-                case "clientes":     return buildClientesContext();
-                case "leads":        return buildLeadsContext();
-                case "cotizaciones": return buildCotizacionesContext();
-                case "pagos":        return buildPagosContext();
-                case "servicios":    return buildServiciosContext();
-                case "campanas":     return buildCampanasContext();
-                case "reportes":     return buildReportesContext();
-                default:             return buildGeneralContext();
+                case "clientes":     return buildClientesContext(orgId);
+                case "leads":        return buildLeadsContext(orgId);
+                case "cotizaciones": return buildCotizacionesContext(orgId);
+                case "pagos":        return buildPagosContext(orgId);
+                case "servicios":    return buildServiciosContext(orgId);
+                case "campanas":     return buildCampanasContext(orgId);
+                case "reportes":     return buildReportesContext(orgId);
+                default:             return buildGeneralContext(orgId);
             }
         } catch (Exception e) {
-            return "No se pudieron cargar datos del CRM: " + e.getMessage();
+            log.error("No se pudo construir el contexto del asistente IA (tipo={})", contextType, e);
+            return "No se pudieron cargar datos del CRM.";
         }
+    }
+
+    // ─── Helpers de acceso filtrado por organización ─────────────────────────
+
+    private List<Client> clientsOf(Integer orgId) {
+        return clientRepo.findAll().stream()
+                .filter(c -> orgId.equals(c.getOrgId()))
+                .collect(Collectors.toList());
+    }
+
+    private List<ContractedService> servicesOf(Integer orgId, int max) {
+        return csRepo.findByOrgId(orgId.longValue(), PageRequest.of(0, max)).getContent();
+    }
+
+    private List<Invoice> pendingInvoicesOf(Integer orgId) {
+        return invoiceRepo.findByOrgIdOrderByCreatedAtDesc(orgId.longValue()).stream()
+                .filter(i -> "EMITIDA".equals(i.getStatus()) || "PAGADA_PARCIAL".equals(i.getStatus()))
+                .collect(Collectors.toList());
+    }
+
+    /** Pagos VÁLIDOS de la organización (filtrados por la organización de su factura). */
+    private List<Payment> validPaymentsOf(Integer orgId) {
+        Set<Long> invoiceIds = invoiceRepo.findByOrgIdOrderByCreatedAtDesc(orgId.longValue()).stream()
+                .map(Invoice::getId)
+                .collect(Collectors.toSet());
+        return paymentRepo.findAll().stream()
+                .filter(p -> "VALIDO".equals(p.getStatus()) && p.getInvoiceId() != null
+                        && invoiceIds.contains(p.getInvoiceId()))
+                .collect(Collectors.toList());
+    }
+
+    private List<Quote> quotesOf(Integer orgId) {
+        return quoteRepo.findAll(Sort.by(Sort.Direction.DESC, "id")).stream()
+                .filter(q -> orgId.equals(q.getOrgId()))
+                .collect(Collectors.toList());
     }
 
     // ─── GENERAL ─────────────────────────────────────────────────────────────
 
-    private String buildGeneralContext() {
+    private String buildGeneralContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
         sb.append("RESUMEN GENERAL DEL CRM:\n");
 
-        long totalClientes = clientRepo.count();
+        long totalClientes = clientsOf(orgId).size();
         sb.append("- Total clientes registrados: ").append(totalClientes).append("\n");
 
-        List<ContractedService> allCs = csRepo.findByOrgId(ORG_ID, PageRequest.of(0, 1000)).getContent();
+        List<ContractedService> allCs = servicesOf(orgId, 1000);
         long csActivos   = allCs.stream().filter(cs -> ContractedService.ServiceStatus.EN_EJECUCION.equals(cs.getStatus())).count();
         long csPendiente = allCs.stream().filter(cs -> ContractedService.ServiceStatus.PENDIENTE.equals(cs.getStatus())).count();
         sb.append("- Servicios en ejecución: ").append(csActivos).append("\n");
         sb.append("- Servicios pendientes de inicio: ").append(csPendiente).append("\n");
 
-        long dealsAbiertos = dealRepo.findAll().stream().filter(d -> "OPEN".equals(d.getStatus())).count();
+        long dealsAbiertos = dealRepo.findByOrgIdAndStatus(orgId, "OPEN").size();
         sb.append("- Deals abiertos en pipeline: ").append(dealsAbiertos).append("\n");
 
-        BigDecimal pendienteCobro = invoiceRepo.findAll().stream()
-                .filter(i -> "EMITIDA".equals(i.getStatus()) || "PAGADA_PARCIAL".equals(i.getStatus()))
+        BigDecimal pendienteCobro = pendingInvoicesOf(orgId).stream()
                 .map(Invoice::getTotal).filter(t -> t != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         sb.append("- Total pendiente de cobro: S/ ").append(pendienteCobro).append("\n");
@@ -104,12 +158,12 @@ public class AiContextService {
 
     // ─── CLIENTES ────────────────────────────────────────────────────────────
 
-    private String buildClientesContext() {
+    private String buildClientesContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
-        List<Client> clientes = clientRepo.findAll();
+        List<Client> clientes = clientsOf(orgId);
         sb.append("DATOS DE CLIENTES:\nTotal: ").append(clientes.size()).append("\n\n");
 
-        List<ContractedService> allCs = csRepo.findByOrgId(ORG_ID, PageRequest.of(0, 1000)).getContent();
+        List<ContractedService> allCs = servicesOf(orgId, 1000);
 
         clientes.stream().limit(20).forEach(c -> {
             sb.append("• ").append(c.getLegalName());
@@ -130,10 +184,12 @@ public class AiContextService {
 
     // ─── LEADS ───────────────────────────────────────────────────────────────
 
-    private String buildLeadsContext() {
+    private String buildLeadsContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
 
-        List<MarketingLead> mLeads = marketingLeadRepo.findAll();
+        List<MarketingLead> mLeads = marketingLeadRepo.findAll().stream()
+                .filter(l -> orgId.equals(l.getOrgId()))
+                .collect(Collectors.toList());
         sb.append("MARKETING LEADS (total ").append(mLeads.size()).append("):\n");
         mLeads.stream().limit(15).forEach(l ->
             sb.append("• ").append(str(l.getName()))
@@ -142,16 +198,12 @@ public class AiContextService {
                     .append(" | email: ").append(str(l.getEmail())).append("\n")
         );
 
-        List<Lead> leads = leadRepo.findAll();
-        sb.append("\nLEADS DEL PIPELINE (total ").append(leads.size()).append("):\n");
-        leads.stream().limit(10).forEach(l ->
-            sb.append("• lead #").append(l.getId())
-                    .append(" | estado: ").append(str(l.getStatus()))
-                    .append(" | prioridad: ").append(str(l.getPriority()))
-                    .append(" | responsable: ").append(str(l.getOwnerName())).append("\n")
-        );
+        // TODO: la entidad Lead (pipeline) no tiene org_id, así que no se puede filtrar por
+        // organización. Se EXCLUYE del contexto para no mezclar datos entre organizaciones.
+        // Reincorporar cuando Lead tenga org_id y LeadRepository una consulta por org.
+        sb.append("\n(Los leads del pipeline no se incluyen en este contexto.)\n");
 
-        List<Deal> deals = dealRepo.findAll();
+        List<Deal> deals = dealRepo.findByOrgId(orgId);
         long abiertos = deals.stream().filter(d -> "OPEN".equals(d.getStatus())).count();
         long ganados  = deals.stream().filter(d -> "WON".equals(d.getStatus())).count();
         long perdidos = deals.stream().filter(d -> "LOST".equals(d.getStatus())).count();
@@ -163,10 +215,11 @@ public class AiContextService {
 
     // ─── COTIZACIONES ────────────────────────────────────────────────────────
 
-    private String buildCotizacionesContext() {
+    private String buildCotizacionesContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
-        List<Quote> quotes = quoteRepo.search(null, null, null, null, PageRequest.of(0, 20)).getContent();
-        long total = quoteRepo.count();
+        List<Quote> allQuotes = quotesOf(orgId);
+        List<Quote> quotes = allQuotes.stream().limit(20).collect(Collectors.toList());
+        long total = allQuotes.size();
         sb.append("COTIZACIONES (total ").append(total).append(", mostrando últimas 20):\n\n");
 
         quotes.forEach(q ->
@@ -189,11 +242,10 @@ public class AiContextService {
 
     // ─── PAGOS ───────────────────────────────────────────────────────────────
 
-    private String buildPagosContext() {
+    private String buildPagosContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
 
-        List<Invoice> pendientes = invoiceRepo.findAll().stream()
-                .filter(i -> "EMITIDA".equals(i.getStatus()) || "PAGADA_PARCIAL".equals(i.getStatus()))
+        List<Invoice> pendientes = pendingInvoicesOf(orgId).stream()
                 .limit(15)
                 .collect(Collectors.toList());
 
@@ -216,8 +268,9 @@ public class AiContextService {
         sb.append("TOTAL PENDIENTE: S/ ").append(totalPendiente).append("\n\n");
 
         LocalDateTime inicioMes = LocalDate.now().withDayOfMonth(1).atStartOfDay();
-        List<Payment> pagosEsteMes = paymentRepo.findAll().stream()
-                .filter(p -> "VALIDO".equals(p.getStatus()) && p.getPaidAt() != null && p.getPaidAt().isAfter(inicioMes))
+        List<Payment> pagosOrg = validPaymentsOf(orgId);
+        List<Payment> pagosEsteMes = pagosOrg.stream()
+                .filter(p -> p.getPaidAt() != null && p.getPaidAt().isAfter(inicioMes))
                 .collect(Collectors.toList());
         BigDecimal cobradoMes = pagosEsteMes.stream()
                 .map(Payment::getAmount).filter(a -> a != null).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -225,8 +278,7 @@ public class AiContextService {
                 .append(" (").append(pagosEsteMes.size()).append(" pagos)\n\n");
 
         sb.append("ÚLTIMOS PAGOS:\n");
-        paymentRepo.findAll().stream()
-                .filter(p -> "VALIDO".equals(p.getStatus()))
+        pagosOrg.stream()
                 .sorted((a, b) -> {
                     if (b.getPaidAt() == null) return -1;
                     if (a.getPaidAt() == null) return 1;
@@ -244,10 +296,12 @@ public class AiContextService {
 
     // ─── SERVICIOS CONTRATADOS ───────────────────────────────────────────────
 
-    private String buildServiciosContext() {
+    private String buildServiciosContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
-        List<ContractedService> servicios = csRepo.findByOrgId(ORG_ID, PageRequest.of(0, 30)).getContent();
-        sb.append("SERVICIOS CONTRATADOS (").append(csRepo.count()).append(" total):\n\n");
+        org.springframework.data.domain.Page<ContractedService> page =
+                csRepo.findByOrgId(orgId.longValue(), PageRequest.of(0, 30));
+        List<ContractedService> servicios = page.getContent();
+        sb.append("SERVICIOS CONTRATADOS (").append(page.getTotalElements()).append(" total):\n\n");
 
         servicios.forEach(cs ->
             sb.append("• ").append(cs.getNumber())
@@ -271,9 +325,9 @@ public class AiContextService {
 
     // ─── CAMPAÑAS ────────────────────────────────────────────────────────────
 
-    private String buildCampanasContext() {
+    private String buildCampanasContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
-        List<EmailCampaign> campanas = campaignRepo.findByOrgIdOrderByCreatedAtDesc(1);
+        List<EmailCampaign> campanas = campaignRepo.findByOrgIdOrderByCreatedAtDesc(orgId);
         sb.append("CAMPAÑAS DE EMAIL (").append(campanas.size()).append(" total):\n\n");
 
         campanas.stream().limit(15).forEach(c ->
@@ -294,32 +348,31 @@ public class AiContextService {
 
     // ─── REPORTES ────────────────────────────────────────────────────────────
 
-    private String buildReportesContext() {
+    private String buildReportesContext(Integer orgId) {
         StringBuilder sb = new StringBuilder();
         int year  = LocalDate.now().getYear();
         int month = LocalDate.now().getMonthValue();
         sb.append("KPIs ").append(year).append("-").append(String.format("%02d", month)).append(":\n\n");
 
-        sb.append("- Clientes totales: ").append(clientRepo.count()).append("\n");
+        sb.append("- Clientes totales: ").append(clientsOf(orgId).size()).append("\n");
 
-        List<ContractedService> allCs = csRepo.findByOrgId(ORG_ID, PageRequest.of(0, 1000)).getContent();
+        List<ContractedService> allCs = servicesOf(orgId, 1000);
         long csActivos = allCs.stream().filter(cs -> ContractedService.ServiceStatus.EN_EJECUCION.equals(cs.getStatus())).count();
         sb.append("- Servicios en ejecución: ").append(csActivos).append("\n");
 
         LocalDateTime inicioMes = LocalDate.now().withDayOfMonth(1).atStartOfDay();
-        BigDecimal mrrReal = paymentRepo.findAll().stream()
-                .filter(p -> "VALIDO".equals(p.getStatus()) && p.getPaidAt() != null && p.getPaidAt().isAfter(inicioMes))
+        BigDecimal mrrReal = validPaymentsOf(orgId).stream()
+                .filter(p -> p.getPaidAt() != null && p.getPaidAt().isAfter(inicioMes))
                 .map(Payment::getAmount).filter(a -> a != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         sb.append("- MRR cobrado este mes: S/ ").append(mrrReal).append("\n");
 
-        BigDecimal pendienteCobro = invoiceRepo.findAll().stream()
-                .filter(i -> "EMITIDA".equals(i.getStatus()) || "PAGADA_PARCIAL".equals(i.getStatus()))
+        BigDecimal pendienteCobro = pendingInvoicesOf(orgId).stream()
                 .map(Invoice::getTotal).filter(t -> t != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         sb.append("- Pendiente de cobro: S/ ").append(pendienteCobro).append("\n");
 
-        List<Deal> deals = dealRepo.findAll();
+        List<Deal> deals = dealRepo.findByOrgId(orgId);
         BigDecimal pipelineValue = deals.stream()
                 .filter(d -> "OPEN".equals(d.getStatus()))
                 .map(Deal::getAmount).filter(a -> a != null)
@@ -333,6 +386,7 @@ public class AiContextService {
         sb.append(String.format("- Tasa de cierre: %.1f%% (%d/%d)\n", tasa, ganados, cerrados));
 
         long leadsNuevos = marketingLeadRepo.findAll().stream()
+                .filter(l -> orgId.equals(l.getOrgId()))
                 .filter(l -> l.getCreatedAt() != null && l.getCreatedAt().isAfter(inicioMes)).count();
         sb.append("- Leads nuevos este mes: ").append(leadsNuevos).append("\n");
 

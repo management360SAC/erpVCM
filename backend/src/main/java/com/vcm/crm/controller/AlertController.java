@@ -24,7 +24,7 @@ public class AlertController {
 
     // =====================================================
     //          LISTADO GENERAL CON FILTROS
-    //  GET /api/alerts-reminders/alerts?activo=&leido=&userId=
+    //  GET /api/alerts-reminders/alerts?activo=&leido=&userId=  (userId se ignora: usa el usuario autenticado)
     // =====================================================
     @GetMapping("/alerts")
     public Page<Alert> list(
@@ -125,12 +125,7 @@ public class AlertController {
             @PageableDefault(size = 20, sort = "proximaEjecucion", direction = Sort.Direction.ASC)
             Pageable pageable
     ) {
-        LocalDateTime nowTime;
-        if (now != null) {
-            nowTime = LocalDateTime.parse(now);
-        } else {
-            nowTime = LocalDateTime.now(ZoneId.of("America/Lima"));
-        }
+        LocalDateTime nowTime = parseNow(now);
         return alertService.findPending(nowTime, pageable);
     }
 
@@ -138,13 +133,22 @@ public class AlertController {
     //          CONTADOR DE PENDIENTES POR USUARIO
     //  GET /api/alerts-reminders/alerts/pending/count?userId=1
     // =====================================================
+    // userId se acepta por compatibilidad con el frontend pero se ignora: el servicio usa el usuario autenticado.
     @GetMapping("/alerts/pending/count")
     public long countPendingByUser(
-            @RequestParam Integer userId,
+            @RequestParam(required = false) Integer userId,
             @RequestParam(required = false) String now
     ) {
-        LocalDateTime nowTime =
-                (now != null) ? LocalDateTime.parse(now) : LocalDateTime.now(ZoneId.of("America/Lima"));
+        LocalDateTime nowTime = parseNow(now);
         return alertService.countPendingByUser(userId, nowTime);
+    }
+
+    private static LocalDateTime parseNow(String now) {
+        if (now == null || now.trim().isEmpty()) return LocalDateTime.now(ZoneId.of("America/Lima"));
+        try {
+            return LocalDateTime.parse(now.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new IllegalArgumentException("Parámetro 'now' inválido (use yyyy-MM-ddTHH:mm:ss).");
+        }
     }
 }

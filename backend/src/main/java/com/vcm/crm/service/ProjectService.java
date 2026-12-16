@@ -7,6 +7,7 @@ import com.vcm.crm.entity.Client;
 import com.vcm.crm.entity.Project;
 import com.vcm.crm.repository.ClientRepository;
 import com.vcm.crm.repository.ProjectRepository;
+import com.vcm.crm.security.CurrentUser;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -20,20 +21,26 @@ public class ProjectService {
     private final ProjectRepository projectRepo;
     private final ClientRepository clientRepo;
     private final SequenceService sequenceService;
+    private final CurrentUser currentUser;
 
-    public ProjectService(ProjectRepository projectRepo, ClientRepository clientRepo, SequenceService sequenceService) {
+    public ProjectService(ProjectRepository projectRepo, ClientRepository clientRepo, SequenceService sequenceService,
+                          CurrentUser currentUser) {
+        this.currentUser = currentUser;
         this.projectRepo = projectRepo;
         this.clientRepo = clientRepo;
         this.sequenceService = sequenceService;
     }
 
     public Page<ProjectResponse> list(String q, String status, int page, int size) {
-        Page<Project> rows = projectRepo.search(1, q, status, PageRequest.of(page, size));
+        if (page < 0) throw new IllegalArgumentException("page debe ser >= 0");
+        if (size < 1 || size > 200) throw new IllegalArgumentException("size debe estar entre 1 y 200");
+        Page<Project> rows = projectRepo.search(currentUser.orgId(), q, status, PageRequest.of(page, size));
         return rows.map(this::toDto);
     }
 
     public ProjectResponse get(Long id) {
-        Project p = projectRepo.findById(id).orElseThrow(() -> new NoSuchElementException("Proyecto no encontrado"));
+        Project p = projectRepo.findByIdAndOrgId(id, currentUser.orgId())
+            .orElseThrow(() -> new NoSuchElementException("Proyecto no encontrado"));
         return toDto(p);
     }
 
@@ -44,7 +51,7 @@ public class ProjectService {
         }
 
         Project p = new Project();
-        p.setOrgId(1);
+        p.setOrgId(currentUser.orgId());
         p.setCode(sequenceService.next("PRY", 4));
         p.setName(req.name.trim());
         p.setOwnerName(req.ownerName);
@@ -55,7 +62,7 @@ public class ProjectService {
         p.setEndDate(req.endDate);
 
         if (req.clientId != null) {
-            Client client = clientRepo.findById(req.clientId)
+            Client client = clientRepo.findByIdAndOrgId(req.clientId, currentUser.orgId())
                 .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado"));
             p.setClient(client);
         }
@@ -65,7 +72,8 @@ public class ProjectService {
 
     @Transactional
     public ProjectResponse update(Long id, UpdateProjectRequest req) {
-        Project p = projectRepo.findById(id).orElseThrow(() -> new NoSuchElementException("Proyecto no encontrado"));
+        Project p = projectRepo.findByIdAndOrgId(id, currentUser.orgId())
+            .orElseThrow(() -> new NoSuchElementException("Proyecto no encontrado"));
 
         if (req.name != null && !req.name.trim().isEmpty()) p.setName(req.name.trim());
         if (req.ownerName != null) p.setOwnerName(req.ownerName);
@@ -76,7 +84,7 @@ public class ProjectService {
         if (req.endDate != null) p.setEndDate(req.endDate);
 
         if (req.clientId != null) {
-            Client client = clientRepo.findById(req.clientId)
+            Client client = clientRepo.findByIdAndOrgId(req.clientId, currentUser.orgId())
                 .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado"));
             p.setClient(client);
         }

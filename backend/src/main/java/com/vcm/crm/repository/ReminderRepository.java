@@ -10,4 +10,6 @@ import org.springframework.stereotype.Repository;
 public interface ReminderRepository extends JpaRepository<Reminder, Integer> {
     
     Page<Reminder> findByIsActive(Boolean isActive, Pageable pageable);
+
+    java.util.List<Reminder> findByIsActiveTrueAndNextRunAtLessThanEqual(java.time.LocalDateTime now);
 }

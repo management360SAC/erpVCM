@@ -7,6 +7,7 @@ import com.vcm.crm.entity.ServiceCatalog;
 import com.vcm.crm.repository.ClientRepository;
 import com.vcm.crm.repository.ClientServiceRepository;
 import com.vcm.crm.repository.ServiceCatalogRepository;
+import com.vcm.crm.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,8 +23,10 @@ public class ClientServiceService {
   private final ClientServiceRepository repo;
   private final ClientRepository clientRepo;
   private final ServiceCatalogRepository serviceRepo;
+  private final CurrentUser currentUser;
 
   public List<ClientServiceDTO> listByClient(Integer clientId, Boolean onlyActive) {
+    requireClient(clientId);
     List<ClientService> list = repo.findByClient_Id(clientId);
     List<ClientServiceDTO> out = new ArrayList<>();
     for (ClientService cs : list) {
@@ -35,9 +38,8 @@ public class ClientServiceService {
 
   @Transactional
   public ClientServiceDTO attach(Integer clientId, Integer serviceId, ClientServiceDTO body) {
-    Client client = clientRepo.findById(clientId)
-        .orElseThrow(() -> new NoSuchElementException("Cliente no existe: " + clientId));
-    ServiceCatalog svc = serviceRepo.findById(serviceId)
+    Client client = requireClient(clientId);
+    ServiceCatalog svc = serviceRepo.findByIdAndOrgId(serviceId, currentUser.orgId())
         .orElseThrow(() -> new NoSuchElementException("Servicio no existe: " + serviceId));
 
     if (repo.existsByClient_IdAndService_Id(clientId, serviceId)) {
@@ -59,6 +61,7 @@ public class ClientServiceService {
 
   @Transactional
   public void detach(Integer clientId, Integer serviceId) {
+    requireClient(clientId);
     repo.deleteByClient_IdAndService_Id(clientId, serviceId);
   }
 
@@ -66,6 +69,8 @@ public class ClientServiceService {
   public ClientServiceDTO update(Integer clientServiceId, ClientServiceDTO body) {
     ClientService cs = repo.findById(clientServiceId)
         .orElseThrow(() -> new NoSuchElementException("ClientService no existe: " + clientServiceId));
+    // client_services no tiene org_id: la organización es la de su cliente.
+    requireClient(cs.getClient().getId());
 
     if (body.getActive() != null) cs.setActive(body.getActive());
     if (body.getPrice()  != null) cs.setPrice(body.getPrice());   // ✅ price
@@ -75,6 +80,12 @@ public class ClientServiceService {
 
     cs = repo.save(cs);
     return toDto(cs);
+  }
+
+  /** Cliente de la organización de la sesión; de otra organización responde como si no existiera. */
+  private Client requireClient(Integer clientId) {
+    return clientRepo.findByIdAndOrgId(clientId, currentUser.orgId())
+        .orElseThrow(() -> new NoSuchElementException("Cliente no existe: " + clientId));
   }
 
   private ClientServiceDTO toDto(ClientService cs) {

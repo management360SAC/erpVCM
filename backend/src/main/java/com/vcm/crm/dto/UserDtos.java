@@ -2,18 +2,20 @@
 package com.vcm.crm.dto;
 
 import javax.validation.constraints.NotBlank;
-import javax.validation.constraints.NotNull;
+import javax.validation.constraints.Size;
 import java.time.LocalDate;
 
 public class UserDtos {
 
   // ================== CREATE ==================
   public static class CreateUserRequest {
-    @NotNull private Integer orgId;
+    // Se ignora: la organización siempre se toma de la sesión (CurrentUser). Se mantiene
+    // el campo solo para no romper clientes que aún lo envían.
+    private Integer orgId;
     @NotBlank private String username;
     @NotBlank private String name;
     @NotBlank private String email;
-    @NotBlank private String password;
+    @NotBlank @Size(min = 8, max = 100, message = "La contraseña debe tener al menos 8 caracteres") private String password;
     private String role;
     private Boolean active;        // opcional
 

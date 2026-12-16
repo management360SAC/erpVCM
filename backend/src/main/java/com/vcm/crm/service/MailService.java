@@ -1,6 +1,8 @@
 // src/main/java/com/vcm/crm/service/MailService.java
 package com.vcm.crm.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -13,6 +15,8 @@ import javax.mail.util.ByteArrayDataSource;
 @Service
 public class MailService {
 
+    private static final Logger log = LoggerFactory.getLogger(MailService.class);
+
     private final ObjectProvider<JavaMailSender> senderProvider;
 
     @Value("${spring.mail.username:}")
@@ -20,6 +24,38 @@ public class MailService {
 
     public MailService(ObjectProvider<JavaMailSender> senderProvider) {
         this.senderProvider = senderProvider;
+    }
+
+
+    /**
+     * Devuelve el sender o falla: antes, si no habia JavaMailSender o remitente,
+     * el envio se omitia en silencio (println) y el llamador creia que habia salido.
+     */
+    private JavaMailSender requireSender() {
+        JavaMailSender sender = senderProvider.getIfAvailable();
+        if (sender == null) {
+            log.error("[MailService] No hay JavaMailSender configurado; no se puede enviar correo.");
+            throw new IllegalStateException("El servicio de correo no está configurado.");
+        }
+        if (fromAddress == null || fromAddress.trim().isEmpty()) {
+            log.error("[MailService] spring.mail.username vacio; no se puede enviar correo.");
+            throw new IllegalStateException("El servicio de correo no tiene remitente configurado.");
+        }
+        return sender;
+    }
+
+    /** Rechaza saltos de linea en destinatario/asunto (header injection). */
+    private static void validateHeaders(String to, String subject) {
+        if (to == null || to.trim().isEmpty()) {
+            throw new IllegalArgumentException("El destinatario del correo es obligatorio.");
+        }
+        if (hasLineBreak(to) || hasLineBreak(subject)) {
+            throw new IllegalArgumentException("Destinatario o asunto contienen saltos de línea no permitidos.");
+        }
+    }
+
+    private static boolean hasLineBreak(String v) {
+        return v != null && (v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0);
     }
 
     /* =====================================================
@@ -32,11 +68,8 @@ public class MailService {
             byte[] imageBytes,
             String imageContentType
     ) {
-        JavaMailSender sender = senderProvider.getIfAvailable();
-        if (sender == null) {
-            System.out.println("[MailService] No JavaMailSender. Se omite envío a " + to);
-            return;
-        }
+        JavaMailSender sender = requireSender();
+        validateHeaders(to, subject);
 
         try {
             MimeMessage msg = sender.createMimeMessage();
@@ -83,11 +116,8 @@ public class MailService {
              ENVÍO HTML SIMPLE (SIN IMAGEN)
        ===================================================== */
     public void sendHtml(String to, String subject, String htmlBody) {
-        JavaMailSender sender = senderProvider.getIfAvailable();
-        if (sender == null) {
-            System.out.println("[MailService] No JavaMailSender. Se omite envío a " + to);
-            return;
-        }
+        JavaMailSender sender = requireSender();
+        validateHeaders(to, subject);
         try {
             MimeMessage msg = sender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(msg, false, "UTF-8");
@@ -114,11 +144,8 @@ public class MailService {
             String htmlBody,
             java.util.Map<String, InlineImage> images
     ) {
-        JavaMailSender sender = senderProvider.getIfAvailable();
-        if (sender == null) {
-            System.out.println("[MailService] No JavaMailSender. Se omite envío a " + to);
-            return;
-        }
+        JavaMailSender sender = requireSender();
+        validateHeaders(to, subject);
         try {
             MimeMessage msg = sender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(msg, true, "UTF-8");
@@ -164,11 +191,8 @@ public class MailService {
             byte[] pdfBytes,
             String originalFilename
     ) {
-        JavaMailSender sender = senderProvider.getIfAvailable();
-        if (sender == null) {
-            System.out.println("[MailService] No JavaMailSender. Se omite envío de cotización a " + to);
-            return;
-        }
+        JavaMailSender sender = requireSender();
+        validateHeaders(to, subject);
 
         try {
             MimeMessage msg = sender.createMimeMessage();

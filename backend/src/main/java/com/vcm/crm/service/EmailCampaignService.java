@@ -9,10 +9,13 @@ import com.vcm.crm.entity.EmailCampaignStatus;
 import com.vcm.crm.repository.ClientRepository;
 import com.vcm.crm.repository.EmailCampaignRecipientRepository;
 import com.vcm.crm.repository.EmailCampaignRepository;
-import org.springframework.scheduling.annotation.Async;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
@@ -34,18 +37,52 @@ public class EmailCampaignService {
     private final EmailCampaignRepository campaignRepo;
     private final EmailCampaignRecipientRepository recipientRepo;
     private final ClientRepository clientRepo;
-    private final MailService mailService;
+    private final EmailCampaignSender sender;
+
+    private static final Logger log = LoggerFactory.getLogger(EmailCampaignService.class);
+    private static final int MAX_BODY_CHARS = 500_000;
+    private static final Pattern SCRIPT_TAG = Pattern.compile("(?is)<script\\b.*?(</script\\s*>|$)");
+    private static final Pattern ON_HANDLER = Pattern.compile("(?i)(<[^>]*?)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)");
+    private static final Pattern JS_URL = Pattern.compile("(?i)(href|src)\\s*=\\s*([\"']?)\\s*javascript:");
 
     public EmailCampaignService(
             EmailCampaignRepository campaignRepo,
             EmailCampaignRecipientRepository recipientRepo,
             ClientRepository clientRepo,
-            MailService mailService
+            EmailCampaignSender sender
     ) {
         this.campaignRepo  = campaignRepo;
         this.recipientRepo = recipientRepo;
         this.clientRepo    = clientRepo;
-        this.mailService   = mailService;
+        this.sender        = sender;
+    }
+
+    /** Limita tamano y quita <script>, handlers on* y javascript: (regex conservadora). */
+    static String sanitizeHtml(String html) {
+        if (html == null) return "";
+        if (html.length() > MAX_BODY_CHARS) {
+            throw new IllegalArgumentException("El cuerpo del correo es demasiado grande.");
+        }
+        String out = SCRIPT_TAG.matcher(html).replaceAll("");
+        String prev;
+        do {
+            prev = out;
+            out = ON_HANDLER.matcher(out).replaceAll("$1");
+        } while (!out.equals(prev));
+        out = JS_URL.matcher(out).replaceAll("$1=$2#blocked:");
+        return out;
+    }
+
+    private static void requireClean(String field, String value, int max) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalArgumentException("El campo '" + field + "' es obligatorio.");
+        }
+        if (value.length() > max) {
+            throw new IllegalArgumentException("El campo '" + field + "' supera " + max + " caracteres.");
+        }
+        if (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException("El campo '" + field + "' no puede contener saltos de línea.");
+        }
     }
 
     // =========================================================
@@ -66,13 +103,18 @@ public class EmailCampaignService {
             MultipartFile headerImage
     ) throws Exception {
 
+        requireClean("name", name, 200);
+        requireClean("subject", subject, 200);
+
         ObjectMapper mapper = new ObjectMapper();
 
         // ---- 1. Clientes registrados ----
         List<Client> clients = new ArrayList<>();
         if (clientIdsJson != null && !clientIdsJson.trim().isEmpty()) {
             Integer[] idsArray = mapper.readValue(clientIdsJson, Integer[].class);
+            // Solo clientes de la organizacion del usuario (antes se aceptaba cualquier id).
             clients = clientRepo.findAllById(Arrays.asList(idsArray)).stream()
+                    .filter(c -> c.getOrgId() != null && c.getOrgId().equals(orgId))
                     .filter(c -> c.getEmail() != null && !c.getEmail().trim().isEmpty())
                     .collect(Collectors.toList());
         }
@@ -113,7 +155,7 @@ public class EmailCampaignService {
         }
 
         // ---- 3. Imagen ----
-        String finalHtml = appendImageAtBottom(bodyHtml, headerImage);
+        String finalHtml = appendImageAtBottom(sanitizeHtml(bodyHtml), headerImage);
 
         // ---- 4. Crear campaña ----
         int totalRecipients = clients.size() + manualOnlyEmails.size();
@@ -165,9 +207,20 @@ public class EmailCampaignService {
 
         // ---- 7. Enviar ahora, salvo que se haya programado para el futuro
         //         (en ese caso la envía runScheduledCampaigns() cuando llegue la hora) ----
+        //         El envio se dispara DESPUES del commit y en otro hilo (bean aparte con @Async),
+        //         para que el request no quede bloqueado y el hilo vea la campania ya persistida.
         if (!isFutureSchedule) {
-            final EmailCampaign savedCampaign = campaign;
-            sendNowAsync(savedCampaign);
+            final Long campaignId = campaign.getId();
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        sender.sendAsync(campaignId);
+                    }
+                });
+            } else {
+                sender.sendAsync(campaignId);
+            }
         }
 
         return campaign;
@@ -178,20 +231,22 @@ public class EmailCampaignService {
         try {
             return LocalDateTime.parse(scheduledAt.trim(), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
         } catch (Exception e) {
-            return null;
+            // Antes devolvia null y la campania se enviaba de inmediato con una fecha mal escrita.
+            throw new IllegalArgumentException("Fecha de programación inválida: " + scheduledAt);
         }
     }
 
     // =========================================================
     //  JOB: envía las campañas PROGRAMADAs cuya hora ya llegó
     // =========================================================
+    // Sin @Transactional: cada campania se reclama de forma atomica (ENVIANDO) en el sender,
+    // asi dos instancias o dos ticks no la envian dos veces.
     @Scheduled(cron = "0 */5 * * * *")
-    @Transactional
     public void runScheduledCampaigns() {
         List<EmailCampaign> due = campaignRepo.findByStatusAndScheduledAtLessThanEqual(
                 EmailCampaignStatus.PROGRAMADA, LocalDateTime.now());
         for (EmailCampaign campaign : due) {
-            sendNow(campaign);
+            sender.send(campaign.getId());
         }
     }
 
@@ -200,51 +255,6 @@ public class EmailCampaignService {
         if (headerImage == null || headerImage.isEmpty()) return bodyHtml;
         String placeholder = "<div style='margin-top:20px;text-align:center;'>{{HEADER_IMG}}</div>";
         return bodyHtml + placeholder;
-    }
-
-    // =========================================================
-    //  ENVIAR AHORA (async - no bloquea el request)
-    // =========================================================
-    @Async
-    @Transactional
-    public void sendNowAsync(EmailCampaign campaign) {
-        sendNow(campaign);
-    }
-
-    @Transactional
-    public void sendNow(EmailCampaign campaign) {
-        List<EmailCampaignRecipient> recipients = campaign.getRecipients();
-        int enviados = 0;
-
-        for (EmailCampaignRecipient r : recipients) {
-            try {
-                if (campaign.getHeaderImageBytes() != null) {
-                    mailService.sendHtmlWithInlineImage(
-                            r.getEmail(),
-                            campaign.getSubject(),
-                            campaign.getBodyHtml(),
-                            campaign.getHeaderImageBytes(),
-                            campaign.getHeaderImageContentType()
-                    );
-                } else {
-                    mailService.sendHtml(
-                            r.getEmail(),
-                            campaign.getSubject(),
-                            campaign.getBodyHtml()
-                    );
-                }
-                r.setStatus("SENT");
-                r.setSentAt(LocalDateTime.now());
-                enviados++;
-            } catch (Exception e) {
-                r.setStatus("ERROR");
-            }
-        }
-
-        campaign.setSentCount(enviados);
-        campaign.setStatus(EmailCampaignStatus.ENVIADA);
-        campaign.setSentAt(LocalDateTime.now());
-        campaignRepo.save(campaign);
     }
 
     // =========================================================

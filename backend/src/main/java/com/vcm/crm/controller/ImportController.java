@@ -22,12 +22,14 @@ public class ImportController {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Collections.singletonMap("error", "El archivo está vacío"));
         }
-        String name = file.getOriginalFilename() != null ? file.getOriginalFilename() : "";
+        String name = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
         if (!name.endsWith(".xlsx") && !name.endsWith(".xls")) {
             return ResponseEntity.badRequest().body(Collections.singletonMap("error", "Solo se aceptan archivos .xlsx o .xls"));
         }
         try {
             return ResponseEntity.ok(importService.preview(file));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Collections.singletonMap("error", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.status(500).body(Collections.singletonMap("error", "Error al leer el archivo: " + e.getMessage()));
         }
@@ -38,8 +40,14 @@ public class ImportController {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Collections.singletonMap("error", "El archivo está vacío"));
         }
+        String name = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
+        if (!name.endsWith(".xlsx") && !name.endsWith(".xls")) {
+            return ResponseEntity.badRequest().body(Collections.singletonMap("error", "Solo se aceptan archivos .xlsx o .xls"));
+        }
         try {
             return ResponseEntity.ok(importService.ejecutar(file));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Collections.singletonMap("error", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.status(500).body(Collections.singletonMap("error", "Error durante la importación: " + e.getMessage()));
         }

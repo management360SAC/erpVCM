@@ -5,15 +5,17 @@ import com.vcm.crm.entity.ClientService;
 import com.vcm.crm.entity.NpsInvite;
 import com.vcm.crm.repository.ClientServiceRepository;
 import com.vcm.crm.repository.NpsInviteRepository;
+import com.vcm.crm.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -21,20 +23,15 @@ public class NpsInviteService {
 
   private final NpsInviteRepository inviteRepo;
   private final ClientServiceRepository clientServiceRepo;
+  private final CurrentUser currentUser;
 
-  private static final SecureRandom RNG = new SecureRandom();
+  private static final Pattern EMAIL_REGEX =
+      Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
   private static final ZoneId LIMA = ZoneId.of("America/Lima");
 
+  /** Token unico: UUID, igual que NpsAutoInviteService (antes aqui era hex de 32 chars). */
   private String randomToken() {
-    byte[] bytes = new byte[16];
-    RNG.nextBytes(bytes);
-    StringBuilder sb = new StringBuilder(bytes.length * 2);
-    for (byte b : bytes) {
-      int v = b & 0xFF;
-      if (v < 16) sb.append('0');
-      sb.append(Integer.toHexString(v));
-    }
-    return sb.toString();
+    return UUID.randomUUID().toString();
   }
 
   /**
@@ -43,8 +40,20 @@ public class NpsInviteService {
    */
   @Transactional
   public InviteInfo createInvite(CreateInviteRequest req, String publicBaseUrl) {
+    if (req == null || req.getClientServiceId() == null) {
+      throw new IllegalArgumentException("clientServiceId es obligatorio.");
+    }
+    if (req.getEmail() == null || !EMAIL_REGEX.matcher(req.getEmail().trim()).matches()
+        || req.getEmail().length() > 150) {
+      throw new IllegalArgumentException("El email de la invitación no es válido.");
+    }
     ClientService cs = clientServiceRepo.findById(req.getClientServiceId())
         .orElseThrow(() -> new NoSuchElementException("ClientService no existe: " + req.getClientServiceId()));
+    // El servicio debe pertenecer a la organizacion del usuario (404 si no, sin filtrar existencia).
+    if (cs.getClient() == null || cs.getClient().getOrgId() == null
+        || !cs.getClient().getOrgId().equals(currentUser.orgId())) {
+      throw new NoSuchElementException("ClientService no existe: " + req.getClientServiceId());
+    }
 
     // Si ya hay una invitación SENT (aún no respondida) para este client_service,
     // se reutiliza en vez de crear una duplicada con otro link activo en paralelo.
@@ -70,7 +79,7 @@ public class NpsInviteService {
     LocalDateTime now = LocalDateTime.now(LIMA);
     NpsInvite invite = NpsInvite.builder()
         .clientService(cs)
-        .email(req.getEmail())
+        .email(req.getEmail().trim())
         .token(token)
         .sentAt(now)
         .expiresAt(now.plusDays(30))  // 30 días de validez
@@ -151,7 +160,13 @@ public class NpsInviteService {
    */
   @Transactional
   public void answer(PublicAnswerRequest req) {
-    NpsInvite inv = inviteRepo.findByToken(req.getToken())
+    if (req.getScore() == null || req.getScore() < 0 || req.getScore() > 10) {
+      throw new IllegalArgumentException("score debe estar entre 0 y 10.");
+    }
+    if (req.getComment() != null && req.getComment().length() > 2000) {
+      throw new IllegalArgumentException("El comentario no puede superar 2000 caracteres.");
+    }
+    NpsInvite inv = inviteRepo.findByTokenForUpdate(req.getToken())
         .orElseThrow(() -> new NoSuchElementException("Invitación NPS no encontrada: " + req.getToken()));
 
     // Validar expiración

@@ -14,7 +14,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
-import java.util.HashMap;
 import java.util.Map;
 
 // El CORS lo define el bean global de SecurityConfig. Esta anotación declaraba
@@ -41,6 +40,8 @@ public class ContractedServiceController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
+        if (page < 0) throw new IllegalArgumentException("page debe ser >= 0");
+        if (size < 1 || size > 200) throw new IllegalArgumentException("size debe estar entre 1 y 200");
         return service.listContractedServices(
                 currentUser.orgIdAsLong(), status, q, PageRequest.of(page, size));
     }
@@ -97,27 +98,17 @@ public class ContractedServiceController {
     }
 
     // ========= RECOMPUTE =========
+    // Los errores (no encontrado -> 404, estado inválido -> 409) los mapea el manejador global;
+    // antes se devolvía ex.getMessage() tal cual al cliente.
     @PatchMapping("/{id}/recompute")
     public ResponseEntity<?> recompute(@PathVariable Long id) {
-        try {
-            return ResponseEntity.ok(service.recomputeStates(id, currentUser.orgIdAsLong()));
-        } catch (Exception ex) {
-            HashMap<String,String> err = new HashMap<>();
-            err.put("error", ex.getMessage());
-            return ResponseEntity.badRequest().body(err);
-        }
+        return ResponseEntity.ok(service.recomputeStates(id, currentUser.orgIdAsLong()));
     }
 
     // ========= COMPLETE =========
     @PatchMapping("/{id}/complete")
     public ResponseEntity<?> complete(@PathVariable Long id) {
-        try {
-            return ResponseEntity.ok(service.completeIfPossible(id, currentUser.orgIdAsLong()));
-        } catch (IllegalStateException ex) {
-            HashMap<String,String> err = new HashMap<>();
-            err.put("error", ex.getMessage());
-            return ResponseEntity.badRequest().body(err);
-        }
+        return ResponseEntity.ok(service.completeIfPossible(id, currentUser.orgIdAsLong()));
     }
 
     // ========= ELIMINAR =========

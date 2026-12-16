@@ -7,6 +7,7 @@ import com.vcm.crm.repository.InvoiceRepository;
 import com.vcm.crm.repository.PaymentRepository;
 import com.vcm.crm.security.CurrentUser;
 import com.vcm.crm.service.BillingService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.data.domain.*;
@@ -15,10 +16,14 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.math.BigDecimal;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/billing/payments")
@@ -29,6 +34,12 @@ public class PaymentsController {
     private final InvoiceRepository invoiceRepo;
     private final CurrentUser currentUser;
     private final ObjectMapper mapper = new ObjectMapper();
+
+    /** Máximo de filas por página en el listado. */
+    private static final int MAX_PAGE_SIZE = 100;
+
+    @Value("${app.payments.storage:/data/payments}")
+    private String paymentsRoot;
 
     public PaymentsController(BillingService billingService,
                               PaymentRepository paymentRepo,
@@ -41,13 +52,20 @@ public class PaymentsController {
     }
 
     // -------------------------------------------------------
-    //  GET  /api/billing/payments  — lista paginada global
+    //  GET  /api/billing/payments  — lista paginada (sólo la organización de la sesión)
+    //  El pago no tiene org_id: se filtra por la organización de su factura.
     // -------------------------------------------------------
     @GetMapping
-    public Page<Payment> list(@RequestParam(defaultValue = "0") int page,
-                              @RequestParam(defaultValue = "20") int size) {
+    public Page<Map<String, Object>> list(@RequestParam(defaultValue = "0") int page,
+                                          @RequestParam(defaultValue = "20") int size) {
+        if (page < 0) {
+            throw new IllegalArgumentException("page debe ser >= 0");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new IllegalArgumentException("size debe estar entre 1 y " + MAX_PAGE_SIZE);
+        }
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "paidAt"));
-        return paymentRepo.findAll(pageable);
+        return paymentRepo.findByOrgId(currentUser.orgIdAsLong(), pageable).map(PaymentsController::toDto);
     }
 
     // -------------------------------------------------------
@@ -56,7 +74,7 @@ public class PaymentsController {
     // -------------------------------------------------------
     @GetMapping("/by-invoice/{invoiceId}")
     public ResponseEntity<?> byInvoice(@PathVariable Long invoiceId) {
-        Invoice inv = invoiceRepo.findById(invoiceId).orElse(null);
+        Invoice inv = invoiceRepo.findByIdAndOrgId(invoiceId, currentUser.orgIdAsLong()).orElse(null);
         if (inv == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body("Factura no encontrada: " + invoiceId);
@@ -68,14 +86,14 @@ public class PaymentsController {
         BigDecimal balance = total.subtract(paid);
         if (balance.compareTo(BigDecimal.ZERO) < 0) balance = BigDecimal.ZERO;
 
-        Map<String, Object> result = new HashMap<>();
+        Map<String, Object> result = new LinkedHashMap<>();
         result.put("invoiceId",     invoiceId);
         result.put("invoiceNumber", inv.getNumber());
         result.put("total",         total);
         result.put("paid",          paid);
         result.put("balance",       balance);
         result.put("status",        inv.getStatus());
-        result.put("payments",      payments);
+        result.put("payments",      payments.stream().map(PaymentsController::toDto).collect(Collectors.toList()));
         return ResponseEntity.ok(result);
     }
 
@@ -87,9 +105,9 @@ public class PaymentsController {
                                     @RequestPart(value = "file", required = false) MultipartFile file)
             throws Exception {
 
-        Map<String, Object> body = mapper.readValue(dataJson, Map.class);
+        Map<String, Object> body = readBody(dataJson);
         Long invoiceId   = toLong(body.get("invoiceId"));
-        BigDecimal amount = new BigDecimal(String.valueOf(body.get("amount")));
+        BigDecimal amount = parseAmount(body.get("amount"));
         String method    = asString(body.get("method"), "TRANSFERENCIA");
         String ref       = asString(body.get("refCode"), null);
         String notes     = asString(body.get("notes"), null);
@@ -99,11 +117,10 @@ public class PaymentsController {
             bytes = file.getBytes(); original = file.getOriginalFilename(); ctype = file.getContentType();
         }
 
-        // createdBy salía fijo como 1L: todos los pagos quedaban atribuidos al
-        // usuario 1, sin importar quién los registraba.
+        // createdBy y orgId salen de la sesión.
         Payment p = billingService.registerPayment(invoiceId, amount, method, ref, notes,
-                bytes, original, ctype, currentUser.userIdAsLong());
-        return ResponseEntity.ok(p);
+                bytes, original, ctype, currentUser.userIdAsLong(), currentUser.orgIdAsLong());
+        return ResponseEntity.ok(toDto(p));
     }
 
     // -------------------------------------------------------
@@ -116,8 +133,8 @@ public class PaymentsController {
                                      @RequestPart(value = "file", required = false) MultipartFile file)
             throws Exception {
 
-        Map<String, Object> body = mapper.readValue(dataJson, Map.class);
-        BigDecimal newAmount = new BigDecimal(String.valueOf(body.get("amount")));
+        Map<String, Object> body = readBody(dataJson);
+        BigDecimal newAmount = parseAmount(body.get("amount"));
         String method   = asString(body.get("method"), "TRANSFERENCIA");
         String ref      = asString(body.get("refCode"), null);
         String notes    = asString(body.get("notes"), null);
@@ -130,8 +147,8 @@ public class PaymentsController {
 
         try {
             Payment corrected = billingService.correctPayment(id, newAmount, method, ref, notes,
-                    reason, bytes, original, ctype, currentUser.userIdAsLong());
-            return ResponseEntity.ok(corrected);
+                    reason, bytes, original, ctype, currentUser.userIdAsLong(), currentUser.orgIdAsLong());
+            return ResponseEntity.ok(toDto(corrected));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -142,12 +159,19 @@ public class PaymentsController {
     // -------------------------------------------------------
     @GetMapping("/{id}/file")
     public ResponseEntity<Resource> download(@PathVariable Long id) {
-        Payment p = paymentRepo.findById(id).orElse(null);
+        // Sólo comprobantes de pagos de la organización de la sesión.
+        Payment p = paymentRepo.findByIdAndOrgId(id, currentUser.orgIdAsLong()).orElse(null);
         if (p == null || p.getFilePath() == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
-        File f = new File(p.getFilePath());
-        if (!f.exists()) {
+        // La ruta sale de la BD, pero igual se exige que quede dentro del directorio de comprobantes.
+        Path root = Paths.get(paymentsRoot).toAbsolutePath().normalize();
+        Path target = Paths.get(p.getFilePath()).toAbsolutePath().normalize();
+        if (!target.startsWith(root)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+        File f = target.toFile();
+        if (!f.isFile()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
         FileSystemResource res = new FileSystemResource(f);
@@ -190,11 +214,64 @@ public class PaymentsController {
         return MediaType.APPLICATION_OCTET_STREAM;
     }
 
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readBody(String dataJson) {
+        try {
+            Map<String, Object> m = mapper.readValue(dataJson, Map.class);
+            if (m == null) throw new IllegalArgumentException("Datos del pago requeridos");
+            return m;
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Datos del pago inválidos");
+        }
+    }
+
     private static Long toLong(Object o) {
         if (o == null) return null;
-        if (o instanceof Integer) return ((Integer) o).longValue();
-        if (o instanceof Long) return (Long) o;
-        return Long.parseLong(String.valueOf(o));
+        if (o instanceof Number) return ((Number) o).longValue();
+        try {
+            return Long.parseLong(String.valueOf(o).trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("invoiceId inválido");
+        }
+    }
+
+    /** Parseo defensivo: null o texto no numérico dan 400 con mensaje claro (antes: "null" -> NumberFormatException -> 500). */
+    private static BigDecimal parseAmount(Object o) {
+        if (o == null || String.valueOf(o).trim().isEmpty()) {
+            throw new IllegalArgumentException("El monto es requerido.");
+        }
+        try {
+            return new BigDecimal(String.valueOf(o).trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("El monto no es un número válido.");
+        }
+    }
+
+    /**
+     * Representación pública del pago. No expone la ruta absoluta del servidor: en
+     * "filePath" va la URL de descarga (el frontend sólo lo usa como indicador de que hay
+     * comprobante, y descarga por /api/billing/payments/{id}/file).
+     */
+    private static Map<String, Object> toDto(Payment p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", p.getId());
+        m.put("number", p.getNumber());
+        m.put("invoiceId", p.getInvoiceId());
+        m.put("amount", p.getAmount());
+        m.put("method", p.getMethod());
+        m.put("refCode", p.getRefCode());
+        m.put("notes", p.getNotes());
+        m.put("paidAt", p.getPaidAt());
+        m.put("fileName", p.getFileName());
+        m.put("filePath", p.getFilePath() != null ? "/api/billing/payments/" + p.getId() + "/file" : null);
+        m.put("fileSize", p.getFileSize());
+        m.put("contentType", p.getContentType());
+        m.put("createdBy", p.getCreatedBy());
+        m.put("createdAt", p.getCreatedAt());
+        m.put("status", p.getStatus());
+        m.put("correctionOf", p.getCorrectionOf());
+        m.put("correctionReason", p.getCorrectionReason());
+        return m;
     }
 
     private static String asString(Object o, String def) {

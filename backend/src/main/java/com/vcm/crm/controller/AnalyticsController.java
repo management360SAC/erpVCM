@@ -1,9 +1,8 @@
 package com.vcm.crm.controller;
 
 import com.vcm.crm.entity.ManualProjection;
-import com.vcm.crm.entity.Usuario;
 import com.vcm.crm.repository.ManualProjectionRepository;
-import com.vcm.crm.repository.UsuarioRepository;
+import com.vcm.crm.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -23,17 +22,15 @@ import java.util.*;
 public class AnalyticsController {
 
     private final EntityManager              em;
-    private final UsuarioRepository          usuarioRepo;
+    private final CurrentUser                currentUser;
     private final ManualProjectionRepository projRepo;
 
     // ─────────────────────────────────────────────────────────────────
     //  Helper: org_id del usuario autenticado
     // ─────────────────────────────────────────────────────────────────
     private Integer orgId(UserDetails ud) {
-        if (ud == null) return 1;
-        return usuarioRepo.findByUsername(ud.getUsername())
-                .map(Usuario::getOrgId)
-                .orElse(1);
+        // Sin fallback a org 1: si no hay sesion resoluble CurrentUser lanza excepcion.
+        return currentUser.orgId();
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -135,6 +132,11 @@ public class AnalyticsController {
             @RequestParam(required = false) String status) {
 
         Integer oid  = orgId(ud);
+        if ((q != null && q.length() > 100) || (status != null && status.length() > 30)) {
+            throw new IllegalArgumentException("Parámetros q/status demasiado largos.");
+        }
+        // Escapar comodines LIKE del input del usuario.
+        if (q != null) q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         String  like = (q != null && !q.trim().isEmpty()) ? "%" + q.trim() + "%" : null;
 
         boolean hasStatus = status != null && !status.trim().isEmpty() && !"TODOS".equals(status);

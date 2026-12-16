@@ -10,6 +10,7 @@ import com.vcm.crm.repository.ClientRepository;
 import com.vcm.crm.repository.DealRepository;
 import com.vcm.crm.repository.ServiceCatalogRepository;
 import com.vcm.crm.repository.UsuarioRepository;
+import com.vcm.crm.security.CurrentUser;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -25,16 +26,19 @@ public class DealController {
     private final UsuarioRepository usuarioRepo;
     private final ClientRepository clientRepo;
     private final ServiceCatalogRepository serviceCatalogRepo;
+    private final CurrentUser currentUser;
 
     public DealController(
             DealRepository dealRepo,
             UsuarioRepository usuarioRepo,
             ClientRepository clientRepo,
-            ServiceCatalogRepository serviceCatalogRepo) {
+            ServiceCatalogRepository serviceCatalogRepo,
+            CurrentUser currentUser) {
         this.dealRepo = dealRepo;
         this.usuarioRepo = usuarioRepo;
         this.clientRepo = clientRepo;
         this.serviceCatalogRepo = serviceCatalogRepo;
+        this.currentUser = currentUser;
     }
 
     /** POST /api/deals — crea una nueva oportunidad en el embudo.
@@ -49,8 +53,11 @@ public class DealController {
             return ResponseEntity.badRequest().body(err);
         }
 
+        // La organización sale de la sesión (antes estaba fija en 1).
+        final Integer orgId = currentUser.orgId();
+
         Deal deal = new Deal();
-        deal.setOrgId(1);
+        deal.setOrgId(orgId);
         deal.setTitle(req.title.trim());
         deal.setAmount(req.amount);
         deal.setCurrency((req.currency != null && !req.currency.trim().isEmpty()) ? req.currency : "PEN");
@@ -58,7 +65,7 @@ public class DealController {
         deal.setStatus("OPEN");
 
         if (req.clientId != null) {
-            Client client = clientRepo.findById(req.clientId).orElse(null);
+            Client client = clientRepo.findByIdAndOrgId(req.clientId, orgId).orElse(null);
             if (client == null) {
                 Map<String, String> err = new HashMap<>();
                 err.put("error", "Cliente no encontrado");
@@ -67,9 +74,9 @@ public class DealController {
             deal.setClient(client);
         } else if (req.newClient != null && req.newClient.legalName != null && !req.newClient.legalName.trim().isEmpty()) {
             String legalName = req.newClient.legalName.trim();
-            Client client = clientRepo.findByOrgIdAndLegalNameIgnoreCase(1, legalName).orElseGet(() -> {
+            Client client = clientRepo.findByOrgIdAndLegalNameIgnoreCase(orgId, legalName).orElseGet(() -> {
                 Client c = new Client();
-                c.setOrgId(1);
+                c.setOrgId(orgId);
                 c.setLegalName(legalName);
                 c.setTaxId(blankToNull(req.newClient.taxId));
                 c.setEmail(blankToNull(req.newClient.email));
@@ -80,7 +87,7 @@ public class DealController {
         }
 
         if (req.serviceId != null) {
-            ServiceCatalog service = serviceCatalogRepo.findById(req.serviceId).orElse(null);
+            ServiceCatalog service = serviceCatalogRepo.findByIdAndOrgId(req.serviceId, orgId).orElse(null);
             if (service == null) {
                 Map<String, String> err = new HashMap<>();
                 err.put("error", "Servicio no encontrado");
@@ -119,8 +126,21 @@ public class DealController {
     /** GET /api/deals/board — retorna { deals: [...] } */
     @GetMapping("/board")
     public ResponseEntity<Map<String, List<DealResponse>>> getBoard() {
-        int orgId = 1;
-        List<Deal> deals = dealRepo.findByOrgId(orgId);
+        Integer orgId = currentUser.orgId();
+        // Un solo SELECT con cliente/lead/servicio incluidos (antes: una consulta por deal y relación).
+        List<Deal> deals = dealRepo.findBoardByOrgId(orgId);
+
+        // Un solo fetch de usuarios para todos los dueños (antes: findById por cada deal).
+        Set<Integer> ownerIds = new HashSet<>();
+        for (Deal d : deals) {
+            if (d.getOwnerUserId() != null) ownerIds.add(d.getOwnerUserId().intValue());
+        }
+        Map<Integer, String> ownerNames = new HashMap<>();
+        if (!ownerIds.isEmpty()) {
+            for (Usuario u : usuarioRepo.findAllById(ownerIds)) {
+                ownerNames.put(u.getId(), u.getNombre() != null ? u.getNombre() : u.getUsername());
+            }
+        }
 
         List<DealResponse> result = deals.stream().map(d -> {
             DealResponse r = new DealResponse();
@@ -155,10 +175,9 @@ public class DealController {
                 r.serviceName = d.getService().getName();
             }
 
-            // ownerName: buscar usuario por ownerUserId
+            // ownerName: del mapa ya cargado
             if (d.getOwnerUserId() != null) {
-                Optional<Usuario> owner = usuarioRepo.findById(d.getOwnerUserId().intValue());
-                r.ownerName = owner.map(u -> u.getNombre() != null ? u.getNombre() : u.getUsername()).orElse(null);
+                r.ownerName = ownerNames.get(d.getOwnerUserId().intValue());
             }
 
             return r;
@@ -179,7 +198,7 @@ public class DealController {
             return ResponseEntity.badRequest().body(err);
         }
 
-        Deal deal = dealRepo.findById(id).orElse(null);
+        Deal deal = dealRepo.findByIdAndOrgId(id, currentUser.orgId()).orElse(null);
         if (deal == null) {
             return ResponseEntity.notFound().build();
         }

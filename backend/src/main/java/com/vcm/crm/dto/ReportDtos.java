@@ -17,11 +17,17 @@ public class ReportDtos {
         public long   totalClientes;
         public long   serviciosActivos;
         public long   serviciosPendientes;
+        /** Pagos VALIDOS del rango en PEN (el frontend los muestra como S/). */
         public BigDecimal pagosMesTotal;
+        /** Pagos VALIDOS del rango en USD (aparte: no se suman a los PEN). */
+        public BigDecimal pagosMesTotalUsd;
         public long   pagosMesCount;
         public long   facturasAbiertas;
+        /** Saldo pendiente (total - pagos validos) de facturas abiertas, en PEN. */
         public BigDecimal facturasPendienteMonto;
-        public BigDecimal pipelineValue;
+        public BigDecimal facturasPendienteMontoUsd;
+        public BigDecimal pipelineValue;      // deals OPEN en PEN
+        public BigDecimal pipelineValueUsd;   // deals OPEN en USD
         public long   dealsAbiertas;
         public long   dealsGanadas;
         public long   leadsNuevosMes;
@@ -60,6 +66,7 @@ public class ReportDtos {
         public String invoiceNumber;
         public String clientNombre;
         public BigDecimal amount;
+        public String currency;   // moneda de la factura (PEN|USD)
         public String method;
         public String refCode;
         public LocalDateTime paidAt;
@@ -72,7 +79,8 @@ public class ReportDtos {
         public int  size;
         public long totalElements;
         public int  totalPages;
-        public BigDecimal totalPagado;
+        public BigDecimal totalPagado;     // PEN
+        public BigDecimal totalPagadoUsd;  // USD
         public PagosResponse() {}
     }
 
@@ -108,6 +116,7 @@ public class ReportDtos {
         public String title;
         public String clientNombre;
         public BigDecimal amount;
+        public String currency;   // moneda del deal (PEN|USD)
         public String stage;
         public String status;
         public LocalDateTime createdAt;
@@ -119,7 +128,8 @@ public class ReportDtos {
         public int  size;
         public long totalElements;
         public int  totalPages;
-        public BigDecimal totalPipelineValue;
+        public BigDecimal totalPipelineValue;     // PEN
+        public BigDecimal totalPipelineValueUsd;  // USD
         public long dealsGanadas;
         public long dealsPerdidas;
         public PipelineResponse() {}

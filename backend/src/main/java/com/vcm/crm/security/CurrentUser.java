@@ -3,6 +3,8 @@ package com.vcm.crm.security;
 import com.vcm.crm.entity.Usuario;
 import com.vcm.crm.repository.UsuarioRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -31,7 +33,7 @@ public class CurrentUser {
     public Usuario require() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated()) {
-            throw new IllegalStateException("No hay usuario autenticado en el contexto.");
+            throw new AuthenticationCredentialsNotFoundException("No hay usuario autenticado en el contexto.");
         }
 
         String username;
@@ -43,19 +45,19 @@ public class CurrentUser {
         }
 
         if (username == null || username.trim().isEmpty() || "anonymousUser".equals(username)) {
-            throw new IllegalStateException("No hay usuario autenticado en el contexto.");
+            throw new AuthenticationCredentialsNotFoundException("No hay usuario autenticado en el contexto.");
         }
 
         return usuarioRepository.findByUsername(username)
-                .orElseThrow(() -> new IllegalStateException(
-                        "El usuario autenticado no existe en la base de datos: " + username));
+                .orElseThrow(() -> new AuthenticationCredentialsNotFoundException(
+                        "El usuario autenticado no existe: " + username));
     }
 
     /** Id de la organización del usuario autenticado. */
     public Integer orgId() {
         Integer orgId = require().getOrgId();
         if (orgId == null) {
-            throw new IllegalStateException("El usuario autenticado no tiene organización asignada.");
+            throw new AccessDeniedException("El usuario autenticado no tiene organización asignada.");
         }
         return orgId;
     }

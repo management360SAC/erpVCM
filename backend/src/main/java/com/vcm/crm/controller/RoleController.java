@@ -37,6 +37,7 @@ public class RoleController {
   @GetMapping("/{id}/permissions")
   @PreAuthorize("hasRole('ADMIN')")
   public List<String> getPermissions(@PathVariable Integer id) {
+    service.get(id); // lanza 404 si el rol no es de la organización de la sesión
     return rolePermissionRepo.findByRoleId(id).stream()
         .map(RolePermission::getPermission)
         .collect(Collectors.toList());
@@ -45,6 +46,7 @@ public class RoleController {
   @PutMapping("/{id}/permissions")
   @PreAuthorize("hasRole('ADMIN')")
   public List<String> updatePermissions(@PathVariable Integer id, @RequestBody List<String> permissions) {
+    service.get(id); // lanza 404 si el rol no es de la organización de la sesión
     rolePermissionRepo.deleteByRoleId(id);
     List<String> toSave = permissions != null ? permissions : java.util.Collections.emptyList();
     for (String p : toSave) {
@@ -57,11 +59,11 @@ public class RoleController {
     return getPermissions(id);
   }
 
-  // GET /api/roles?orgId=1
+  // GET /api/roles  (la organización se toma de la sesión; cualquier ?orgId= se ignora)
   @GetMapping
   @PreAuthorize("hasRole('ADMIN')")
-  public List<RoleDTO> list(@RequestParam(required = false) Integer orgId) {
-    return service.list(orgId);
+  public List<RoleDTO> list() {
+    return service.list(null);
   }
 
   // GET /api/roles/{id}

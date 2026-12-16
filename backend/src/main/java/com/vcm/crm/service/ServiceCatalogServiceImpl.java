@@ -6,24 +6,30 @@ import com.vcm.crm.dto.ServiceDtos.UpdateServiceRequest;
 import com.vcm.crm.entity.BillingModel;
 import com.vcm.crm.entity.ServiceCatalog;
 import com.vcm.crm.repository.ServiceCatalogRepository;
+import com.vcm.crm.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.stream.Collectors;
 
+/**
+ * Catálogo de servicios. service_catalog sí tiene org_id: todo se acota a la organización de la sesión.
+ */
 @Service
 @RequiredArgsConstructor
 public class ServiceCatalogServiceImpl implements ServiceCatalogService {
 
     private final ServiceCatalogRepository repo;
+    private final CurrentUser currentUser;
 
     @Override
     @Transactional(readOnly = true)
     public List<ServiceResponse> list() {
-        return repo.findAll()
+        return repo.findByOrgId(currentUser.orgId())
                 .stream()
                 .map(this::toResp)
                 .collect(Collectors.toList());
@@ -32,17 +38,16 @@ public class ServiceCatalogServiceImpl implements ServiceCatalogService {
     @Override
     @Transactional(readOnly = true)
     public ServiceResponse get(Integer id) {
-        ServiceCatalog s = repo.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Servicio no encontrado"));
-        return toResp(s);
+        return toResp(requireOwned(id));
     }
 
     @Override
     @Transactional
     public ServiceResponse create(CreateServiceRequest req) {
         ServiceCatalog s = new ServiceCatalog();
-        s.setOrgId(req.getOrgId() != null ? req.getOrgId() : 1);
-        s.setName(req.getName().toUpperCase());
+        // req.orgId se ignora: la organización sale de la sesión.
+        s.setOrgId(currentUser.orgId());
+        s.setName(req.getName().trim().toUpperCase());
 
         s.setBillingModel(req.getBillingModel() != null ? req.getBillingModel() : BillingModel.FIJO);
 
@@ -59,11 +64,10 @@ public class ServiceCatalogServiceImpl implements ServiceCatalogService {
     @Override
     @Transactional
     public ServiceResponse update(Integer id, UpdateServiceRequest req) {
-        ServiceCatalog s = repo.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Servicio no encontrado"));
+        ServiceCatalog s = requireOwned(id);
 
         if (req.getName() != null) {
-            s.setName(req.getName().toUpperCase());
+            s.setName(req.getName().trim().toUpperCase());
         }
         if (req.getBasePrice() != null) {
             s.setBasePrice(req.getBasePrice());
@@ -83,7 +87,12 @@ public class ServiceCatalogServiceImpl implements ServiceCatalogService {
     @Override
     @Transactional
     public void delete(Integer id) {
-        repo.deleteById(id);
+        repo.delete(requireOwned(id));
+    }
+
+    private ServiceCatalog requireOwned(Integer id) {
+        return repo.findByIdAndOrgId(id, currentUser.orgId())
+                .orElseThrow(() -> new NoSuchElementException("Servicio no encontrado"));
     }
 
     private ServiceResponse toResp(ServiceCatalog s) {

@@ -1,6 +1,7 @@
 package com.vcm.crm.security;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -20,6 +21,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.cors.CorsConfigurationSource;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 
 @Configuration
 @EnableWebSecurity
@@ -29,6 +32,9 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
 
     private final UserDetailsService userDetailsService;
     private final JwtFilter jwtFilter;
+
+    @Value("${app.cors.allowed-origins}")
+    private String allowedOrigins;
 
     @Bean
     public BCryptPasswordEncoder passwordEncoder() {
@@ -81,9 +87,19 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 // Meta webhook (público: Meta lo llama sin JWT)
                 .antMatchers(HttpMethod.GET, "/api/webhooks/meta").permitAll()
                 .antMatchers(HttpMethod.POST, "/api/webhooks/meta").permitAll()
-                // bcrypt y test: solo ADMIN
-                .antMatchers("/bcrypt/**").hasRole("ADMIN")
-                .antMatchers("/api/test/**").hasRole("ADMIN")
+                // (Se eliminaron /bcrypt/** y /api/test/** — endpoints de utilidad peligrosos
+                //  que el frontend no usa.)
+
+                // operaciones destructivas / sensibles: restringidas a ADMIN/MANAGER.
+                // Los roles reales son ADMIN, MANAGER, OPERADOR, USER (db/mysql-init y los
+                // hasRole existentes). Se declaran ANTES de las reglas más amplias.
+                .antMatchers(HttpMethod.DELETE, "/api/clients/*").hasAnyRole("ADMIN", "MANAGER")
+                .antMatchers(HttpMethod.DELETE, "/api/quotes/**").hasAnyRole("ADMIN", "MANAGER")
+                .antMatchers(HttpMethod.PATCH, "/api/quotes/*/approve", "/api/quotes/*/reject")
+                    .hasAnyRole("ADMIN", "MANAGER")
+                .antMatchers(HttpMethod.POST, "/api/users/**").hasRole("ADMIN")
+                .antMatchers(HttpMethod.DELETE, "/api/users/**").hasRole("ADMIN")
+                .antMatchers(HttpMethod.POST, "/api/ai/email/send").hasAnyRole("ADMIN", "MANAGER")
 
                 // roles
                 .antMatchers(HttpMethod.GET, "/api/roles/**").hasRole("ADMIN")
@@ -160,12 +176,14 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
 
-        config.setAllowedOrigins(Arrays.asList(
-            "http://95.216.168.66:5173",
-            "http://95.216.168.66",
-            "http://localhost:5173",
-            "http://localhost:3000"
-        ));
+        // Orígenes desde app.cors.allowed-origins (lista separada por comas).
+        // El valor por defecto en application.properties conserva los orígenes que
+        // estaban hardcodeados, para no romper producción.
+        List<String> origins = Arrays.stream(allowedOrigins.split(","))
+            .map(String::trim)
+            .filter(o -> !o.isEmpty())
+            .collect(Collectors.toList());
+        config.setAllowedOrigins(origins);
 
         config.setAllowedMethods(Arrays.asList(
             "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"

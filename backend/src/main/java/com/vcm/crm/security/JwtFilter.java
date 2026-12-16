@@ -48,13 +48,19 @@ public class JwtFilter extends OncePerRequestFilter {
                 String username = jws.getBody().getSubject();
                 String type = jws.getBody().get("type", String.class);
 
-                // Un refresh token solo sirve para /api/auth/refresh, nunca como
-                // credencial de acceso normal (sería un token de larga duración
-                // circulando como si fuera de corta duración).
-                if (username != null && !"refresh".equals(type)) {
+                // Solo se aceptan tokens de tipo "access". Un refresh token solo sirve
+                // para /api/auth/refresh (es de larga duración).
+                //
+                // Decisión sobre tokens sin claim "type" (emitidos antes de que
+                // JwtUtil lo incluyera): NO se toleran. Esos tokens viejos no pueden
+                // renovarse de todas formas (AuthController.refresh exige type=refresh)
+                // y un token sin tipo podría ser un refresh de 7 días usado como
+                // access. El impacto es, como máximo, un re-login de las sesiones
+                // iniciadas antes de ese despliegue (los access tokens duran 60 min).
+                if (username != null && "access".equals(type)) {
                     UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
-                    if (jwtUtil.isValid(token, userDetails)) {
+                    if (userDetails.isEnabled() && jwtUtil.isValid(token, userDetails)) {
                         UsernamePasswordAuthenticationToken auth =
                                 new UsernamePasswordAuthenticationToken(
                                         userDetails,

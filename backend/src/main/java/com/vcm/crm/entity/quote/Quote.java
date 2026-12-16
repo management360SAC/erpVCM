@@ -76,7 +76,8 @@ public class Quote {
   // ✅ Cinturón de seguridad: evita inserts con nulos
   @PrePersist
   void ensureDefaults() {
-    if (orgId == null) orgId = 1;
+    // La organización la asigna siempre el servicio a partir de la sesión; ya no se asume la 1.
+    if (orgId == null) throw new IllegalStateException("La cotización requiere organización");
     if (sector == null) sector = "PRIVADO";
     if (currency == null) currency = "PEN";
     if (subTotal == null) subTotal = BigDecimal.ZERO;

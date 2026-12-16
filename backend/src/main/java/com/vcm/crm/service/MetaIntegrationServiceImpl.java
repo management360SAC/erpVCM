@@ -43,7 +43,7 @@ public class MetaIntegrationServiceImpl implements MetaIntegrationService {
     private String appSecret;
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional // no readOnly: getOrCreate puede insertar la fila de la org la primera vez
     public MetaStatusResponse getStatus(Integer orgId) {
         MetaIntegration integration = getOrCreate(orgId);
         return toResponse(integration);

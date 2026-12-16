@@ -2,6 +2,7 @@ package com.vcm.crm.service;
 
 import com.vcm.crm.entity.ClientService;
 import com.vcm.crm.entity.Client;
+import com.vcm.crm.entity.ContractedService;
 import com.vcm.crm.entity.NpsInvite;
 import com.vcm.crm.repository.ClientServiceRepository;
 import com.vcm.crm.repository.NpsInviteRepository;
@@ -19,7 +20,11 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import javax.persistence.EntityManager;
+import javax.persistence.PersistenceContext;
 
 @Service
 @RequiredArgsConstructor
@@ -29,6 +34,7 @@ public class NpsAutoInviteService {
     private final ClientServiceRepository clientServiceRepository;
     private final NpsInviteRepository npsInviteRepository;
     private final MailService mailService; // usamos el mismo que en EmailCampaignService
+    private static final ZoneId LIMA = ZoneId.of("America/Lima");
 
     @Value("${app.publicBaseUrl:http://localhost:5173}")
     private String publicBaseUrl;
@@ -57,86 +63,134 @@ public class NpsAutoInviteService {
         return bannerBytes;
     }
 
+    /** Ventana hacia atras (dias) para recuperar servicios cuya encuesta no salio
+     *  (fallo de correo, job caido). Evita inundar con encuestas de servicios muy antiguos. */
+    private static final int LOOKBACK_DAYS = 30;
+
+    @PersistenceContext
+    private EntityManager em;
+
     /**
-     * Job diario: envía invitaciones NPS un día después de end_date.
+     * Job diario: envia invitaciones NPS a servicios con end_date <= ayer (hasta
+     * {@value #LOOKBACK_DAYS} dias atras) que aun no tienen invitacion enviada para ese ciclo.
      * Corre a las 09:00 AM hora Lima.
+     *
+     * Nota multi-instancia: no hay bloqueo distribuido; si se despliegan varias instancias
+     * habria que usar ShedLock o similar (requiere tabla nueva). Hoy se asume una instancia.
      */
     @Scheduled(cron = "0 0 9 * * *", zone = "America/Lima")
     public void sendDailyNpsInvites() {
-        LocalDate today = LocalDate.now(ZoneId.of("America/Lima"));
+        LocalDate today = LocalDate.now(LIMA);
         LocalDate yesterday = today.minusDays(1);
-        log.info("[NPS] Iniciando envío automático de encuestas para servicios finalizados el {}", yesterday);
+        LocalDate oldest = yesterday.minusDays(LOOKBACK_DAYS);
+        log.info("[NPS] Iniciando envío automático de encuestas para servicios finalizados entre {} y {}", oldest, yesterday);
 
-        // 1) Buscar servicios con end_date = ayer (active=false porque COMPLETADO los desactiva)
-        List<ClientService> endingToday =
-                clientServiceRepository.findByEndDate(yesterday);
+        List<ClientService> candidates = clientServiceRepository.findByEndDateBefore(today).stream()
+                .filter(cs -> cs.getEndDate() != null && !cs.getEndDate().isBefore(oldest))
+                .collect(Collectors.toList());
 
         int sent = 0;
 
-        for (ClientService cs : endingToday) {
+        for (ClientService cs : candidates) {
             Integer clientServiceId = cs.getId();
-
-            // 2) Evitar duplicados del MISMO CICLO (mismo client_service_id + mismo end_date).
-            //    Un servicio renovado reutiliza la misma fila client_service con un end_date
-            //    nuevo, así que sí debe recibir una encuesta por cada renovación.
-            if (npsInviteRepository.existsByClientService_IdAndServiceEndDate(clientServiceId, cs.getEndDate())) {
-                log.info("[NPS] Ya existe invitación para client_service_id={} en el ciclo que termina {}, se omite.",
-                        clientServiceId, cs.getEndDate());
-                continue;
-            }
-
-            Client client = cs.getClient();
-            if (client == null || client.getEmail() == null || client.getEmail().trim().isEmpty()) {
-                log.warn("[NPS] client_service_id={} no tiene email de cliente, se omite.", clientServiceId);
-                continue;
-            }
-
             try {
-                crearInvitacionYEnviarCorreo(cs, client);
-                sent++;
+                // Dedupe por CICLO (mismo client_service_id + mismo end_date). Un servicio
+                // renovado reutiliza la fila con un end_date nuevo y recibe otra encuesta.
+                Optional<NpsInvite> previous = npsInviteRepository
+                        .findFirstByClientService_IdAndServiceEndDateOrderByIdDesc(clientServiceId, cs.getEndDate());
+                if (previous.isPresent() && previous.get().getStatus() != NpsInvite.Status.PENDING) {
+                    continue; // ya enviada / respondida / vencida
+                }
+
+                Client client = cs.getClient();
+                if (client == null || client.getEmail() == null || client.getEmail().trim().isEmpty()) {
+                    log.warn("[NPS] client_service_id={} no tiene email de cliente, se omite.", clientServiceId);
+                    continue;
+                }
+                if (isCancelled(client, cs)) {
+                    log.info("[NPS] client_service_id={} corresponde a un servicio CANCELADO, se omite.", clientServiceId);
+                    continue;
+                }
+
+                // PENDING previa = intento anterior cuyo correo fallo: se reintenta con el mismo token.
+                if (enviarInvitacion(cs, client, previous.orElse(null))) {
+                    sent++;
+                }
             } catch (Exception ex) {
-                log.error("[NPS] Error enviando encuesta para client_service_id={}: {}",
+                log.error("[NPS] Error procesando encuesta para client_service_id={}: {}",
                         clientServiceId, ex.getMessage(), ex);
             }
         }
 
-        log.info("[NPS] Proceso diario completado. Invitaciones enviadas: {} (para end_date={})", sent, yesterday);
+        log.info("[NPS] Proceso diario completado. Invitaciones enviadas: {} (candidatos={})", sent, candidates.size());
     }
 
     // ----- Helpers -----
 
-    private void crearInvitacionYEnviarCorreo(ClientService cs, Client client) {
-        LocalDateTime now = LocalDateTime.now(ZoneId.of("America/Lima"));
+    /**
+     * client_service no guarda el estado; se considera cancelado si el cliente tiene un
+     * contracted_service CANCELADO que incluye ese servicio y ninguno COMPLETADO.
+     */
+    private boolean isCancelled(Client client, ClientService cs) {
+        if (client.getId() == null || cs.getService() == null || cs.getService().getId() == null) return false;
+        Long clientId = client.getId().longValue();
+        Long serviceId = cs.getService().getId().longValue();
+        String base = "select count(c) from ContractedService c where c.clientId = :cid and c.status = :st "
+                + "and exists (select i.id from ContractedServiceItem i where i.contractedServiceId = c.id and i.serviceId = :sid)";
+        Long cancelled = em.createQuery(base, Long.class)
+                .setParameter("cid", clientId).setParameter("sid", serviceId)
+                .setParameter("st", ContractedService.ServiceStatus.CANCELADO).getSingleResult();
+        if (cancelled == null || cancelled == 0) return false;
+        Long completed = em.createQuery(base, Long.class)
+                .setParameter("cid", clientId).setParameter("sid", serviceId)
+                .setParameter("st", ContractedService.ServiceStatus.COMPLETADO).getSingleResult();
+        return completed == null || completed == 0;
+    }
 
-        // 1) Crear token
-        String token = UUID.randomUUID().toString();
+    /**
+     * Guarda la invitacion como PENDING, envia el correo y SOLO si sale bien la pasa a SENT.
+     * Si el envio falla queda PENDING (reintentable en la siguiente corrida) y no se cuenta.
+     */
+    private boolean enviarInvitacion(ClientService cs, Client client, NpsInvite existing) {
+        LocalDateTime now = LocalDateTime.now(LIMA);
 
-        // 2) Registrar invitación en BD
-        NpsInvite invite = new NpsInvite();
-        invite.setClientService(cs);
-        invite.setEmail(client.getEmail());
-        invite.setToken(token);
-        invite.setSentAt(now);
-        invite.setExpiresAt(now.plusDays(15)); // por ejemplo, 15 días de vigencia
-        invite.setStatus(NpsInvite.Status.SENT);
-        invite.setServiceEndDate(cs.getEndDate());
+        NpsInvite invite = existing;
+        if (invite == null) {
+            invite = new NpsInvite();
+            invite.setClientService(cs);
+            invite.setEmail(client.getEmail().trim());
+            invite.setToken(UUID.randomUUID().toString());
+            invite.setSentAt(now);
+            invite.setExpiresAt(now.plusDays(15));
+            invite.setStatus(NpsInvite.Status.PENDING);
+            invite.setServiceEndDate(cs.getEndDate());
+            invite = npsInviteRepository.save(invite);
+        }
 
-        npsInviteRepository.save(invite);
-
-        // 3) Construir link
-        String surveyUrl = publicBaseUrl + "/nps?token=" + token;
-
-        // 4) Enviar correo con HTML
+        String surveyUrl = publicBaseUrl + "/nps?token=" + invite.getToken();
         String subject = "Ayúdanos calificando el servicio que recibiste";
         String bodyHtml = buildEmailBody(client, cs, surveyUrl);
 
         Map<String, MailService.InlineImage> images = new HashMap<>();
         images.put("vcm-logo", new MailService.InlineImage(getLogoBytes(), "image/png"));
         images.put("vcm-banner", new MailService.InlineImage(getBannerBytes(), "image/jpeg"));
-        mailService.sendHtmlWithInlineImages(client.getEmail(), subject, bodyHtml, images);
 
-        log.info("[NPS] Invitación enviada a {} para client_service_id={}",
-                client.getEmail(), cs.getId());
+        try {
+            mailService.sendHtmlWithInlineImages(invite.getEmail(), subject, bodyHtml, images);
+        } catch (Exception e) {
+            log.error("[NPS] Falló el envío a {} para client_service_id={} (queda PENDING, se reintenta): {}",
+                    invite.getEmail(), cs.getId(), e.getMessage(), e);
+            return false;
+        }
+
+        invite.setStatus(NpsInvite.Status.SENT);
+        invite.setSentAt(LocalDateTime.now(LIMA));
+        invite.setExpiresAt(invite.getSentAt().plusDays(15));
+        invite.setUpdatedAt(invite.getSentAt());
+        npsInviteRepository.save(invite);
+
+        log.info("[NPS] Invitación enviada a {} para client_service_id={}", invite.getEmail(), cs.getId());
+        return true;
     }
 
     /**

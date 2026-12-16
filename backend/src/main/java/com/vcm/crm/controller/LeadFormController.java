@@ -34,13 +34,20 @@ public class LeadFormController {
 
     @GetMapping
     public List<LeadFormResponse> list() {
-        return leadFormRepo.findAll().stream().map(this::toDto).collect(Collectors.toList());
+        // Limite razonable: antes findAll() sin paginar (ademas hace un count por cada landing).
+        return leadFormRepo.findAll(org.springframework.data.domain.PageRequest.of(0, 200,
+                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "id")))
+            .getContent().stream().map(this::toDto).collect(Collectors.toList());
     }
 
     @PostMapping
     public ResponseEntity<?> create(@RequestBody CreateLeadFormRequest req) {
         if (req.name == null || req.name.trim().isEmpty()) {
             return ResponseEntity.badRequest().body(error("El nombre es requerido"));
+        }
+
+        if (req.name.length() > 200 || (req.slug != null && req.slug.length() > 200)) {
+            return ResponseEntity.badRequest().body(error("El nombre o el path superan 200 caracteres"));
         }
 
         String slug = (req.slug != null && !req.slug.trim().isEmpty())

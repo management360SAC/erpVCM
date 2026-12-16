@@ -9,6 +9,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
 
+    java.util.Optional<Schedule> findByIdAndOrgId(Long id, Integer orgId);
+
     @Query(
         "SELECT s FROM Schedule s " +
         "WHERE s.orgId = :orgId " +
